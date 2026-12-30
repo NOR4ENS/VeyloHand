@@ -1,26 +1,26 @@
 <p align="center"><img src="docs/icon.png" width="96" alt="VeyloHand"></p>
 <h1 align="center">VeyloHand</h1>
 <p align="center">Use your webcam to control virtual hands in SteamVR.</p>
-<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.2.1 · MIT</p>
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.3.0 · MIT</p>
 
 VeyloHand turns a webcam feed into two virtual controllers via [Virtual Motion Tracker (VMT)](https://github.com/gpsnmeajp/VirtualMotionTracker/releases/tag/v0.15). Move individual fingers in **HANDS**, aim at menus in **WAND**, and walk or turn with gestures, a keyboard or a gamepad. Depth is estimated from a single camera. Good lighting and a clear view of both palms help.
 
-![English interface in the dark theme, shown with sample data](docs/app-en.png)
+![Color editor in English, shown with sample data](docs/site/colors-en.png)
 
 ## Choose one Windows download
 
-Find the files in the repository’s **Releases** section when published.
+[Visit the website](https://nor4ens.github.io/VeyloHand/?lang=en) or [download from GitHub Releases](https://github.com/NOR4ENS/VeyloHand/releases/latest).
 
 | File | Use it for |
 | --- | --- |
-| `VeyloHand-1.2.1-Setup-x64.exe` | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
-| `VeyloHand-1.2.1-Portable-x64.exe` | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
+| `VeyloHand-1.3.0-Setup-x64.exe` | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
+| `VeyloHand-1.3.0-Portable-x64.exe` | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
 | `SHA256SUMS.txt` | Check each downloaded EXE against its corresponding line. |
 
 **These builds are unsigned.** Windows may show an unknown publisher warning. A matching SHA-256 checks the file against the manifest. It does not authenticate the publisher. Run this in PowerShell in your download folder and compare the full hash for your file.
 
 ~~~powershell
-Get-FileHash .\VeyloHand-1.2.1-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
+Get-FileHash .\VeyloHand-1.3.0-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
 Get-Content .\SHA256SUMS.txt
 ~~~
 
@@ -34,7 +34,7 @@ Get-Content .\SHA256SUMS.txt
 
 ## Appearance and uninstalling
 
-The top menus control language and theme. The app header and window icon follow your theme immediately. System mode follows Windows light or dark mode. The EXE files, installer and shortcuts use the black and white icon.
+Use the top menus for language and theme. Select **Colors** to edit the interface, window icon and hand markers with a live preview. The app header and window icon follow your theme immediately. System mode follows Windows light or dark mode. The EXE files, installer and shortcuts use the black and white icon.
 
 ![Dark, light, forest and gray theme icons](docs/themes.png)
 
@@ -83,7 +83,7 @@ npm run build
 
 Setup works offline. The web installer is under 1 MiB and downloads about 106 MiB from a public GitHub release during installation.
 
-In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.2.1` in the same repository, preserving their names — `VeyloHand-1.2.1-WebSetup-x64.exe`, `veylohand-1.2.1-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
+In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.3.0` in the same repository, preserving their names — `VeyloHand-1.3.0-WebSetup-x64.exe`, `veylohand-1.3.0-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
 
 ## License
 

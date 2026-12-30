@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070b0e">
+  <title>VeyloHand — Webcam hand tracking for SteamVR</title>
+  <meta name="description" content="Control two virtual hands in SteamVR with a webcam. Download VeyloHand for Windows x64, set up your camera and learn the gestures.">
+  <meta property="og:title" content="VeyloHand — Hand tracking for SteamVR">
+  <meta property="og:image" content="https://nor4ens.github.io/VeyloHand/docs/site/cover.png">
+  <link rel="icon" href="docs/icon.png">
+  <link rel="stylesheet" href="docs/site/style.css">
+  <script src="docs/site/site.js" defer></script>
+  <script src="docs/site/hand.js" defer></script>
+</head>
+<body id="top">
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zm0 20V12L3 7m9 5 9-5M7.5 4.5l9 5"/></symbol>
+  <symbol id="ext" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.8-.25.8-.56v-2.16c-3.25.71-3.94-1.38-3.94-1.38-.52-1.35-1.29-1.71-1.29-1.71-1.06-.73.08-.71.08-.71 1.17.08 1.79 1.2 1.79 1.2 1.04 1.79 2.74 1.27 3.41.97.11-.75.41-1.27.74-1.56-2.59-.3-5.31-1.3-5.31-5.76 0-1.27.45-2.31 1.19-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.2a11 11 0 0 1 5.83 0c2.22-1.51 3.19-1.2 3.19-1.2.64 1.6.24 2.78.12 3.08a4.5 4.5 0 0 1 1.19 3.12c0 4.47-2.73 5.46-5.33 5.75.42.36.79 1.07.79 2.16v3.2c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></symbol>
+  <symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></symbol>
+</svg>
+<header><div class="wrap bar">
+  <a class="brand" href="#top"><img width="36" height="36" src="docs/icon.png" alt="">VeyloHand</a>
+  <nav><a href="#setup" data-ru="Настройка">Setup guide</a><a href="#gestures" data-ru="Жесты">Gestures</a><a href="#faq">FAQ</a></nav>
+  <div class="tools"><div class="langs" hidden><button lang="en">EN</button><button lang="ru">RU</button></div>
+  <a class="github" href="https://github.com/NOR4ENS/VeyloHand" aria-label="GitHub"><svg><use href="#git"/></svg><span>GitHub</span><svg class="small"><use href="#ext"/></svg></a></div>
+</div></header>
+<main>
+  <div class="hero wrap">
+    <div class="copy">
+      <a class="release" href="https://github.com/NOR4ENS/VeyloHand/releases/tag/v1.3.0"><i></i><span id="version">v1.3.0</span><span data-ru="О релизе">Release notes</span><svg class="small"><use href="#ext"/></svg></a>
+      <h1>Veylo<span>Hand</span></h1>
+      <h2 data-ru="Трекинг рук для SteamVR">Hand tracking for SteamVR</h2>
+      <p data-ru="Управляй двумя виртуальными контроллерами через обычную веб-камеру. Бери предметы, нажимай на спуск и перемещайся с помощью жестов.">Turn one webcam into two virtual controllers. Grab objects, pull the trigger and move through VR with your hands.</p>
+      <div class="actions">
+        <a class="button primary" id="installer" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.3.0/VeyloHand-1.3.0-Setup-x64.exe"><svg><use href="#download"/></svg><span data-ru="Скачать Setup">Download Setup</span></a>
+        <a class="button" id="portable" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.3.0/VeyloHand-1.3.0-Portable-x64.exe"><svg><use href="#box"/></svg>Portable</a>
+      </div>
+      <div class="meta"><svg><use href="#win"/></svg>Windows x64 <b>·</b> <span data-ru="Бесплатно">Free</span> <b>·</b> <a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE">MIT</a> <b>·</b> <a id="checksums" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.3.0/SHA256SUMS.txt">SHA-256</a></div>
+    </div>
+    <figure class="demo">
+      <div class="grid"></div>
+      <canvas width="1200" height="1200" aria-hidden="true"></canvas>
+      <noscript><img src="docs/site/cover.png" alt="VeyloHand"></noscript>
+      <figcaption><span class="readout" data-ru="Демо · 21 точка">Demo · 21 landmarks</span>
+      <button id="motion" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></svg></button></figcaption>
+    </figure>
+  </div>
+  <div class="band"><div class="wrap features">
+    <article><svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="18" rx="5"/><circle cx="16" cy="15" r="5"/><path d="M11 28h10M16 24v4M24 10h.3"/></svg><div><h3 data-ru="Одна камера">One camera</h3><p data-ru="Веб-камера или смартфон с Iriun Webcam.">Use a webcam or a phone with Iriun Webcam.</p></div></article>
+    <article><svg viewBox="0 0 32 32"><path d="M8 16V8a2 2 0 0 1 4 0v6-10a2 2 0 0 1 4 0v10-9a2 2 0 0 1 4 0v10-6a2 2 0 0 1 4 0v10c0 13-12 13-17 6l-5-8c-1.5-3 1.5-4 3-2l3 3z" transform="translate(3 0)"/></svg><div><h3 data-ru="Десять пальцев">Ten fingers</h3><p data-ru="HANDS отслеживает пальцы, WAND помогает выбирать пункты меню.">Track individual fingers in HANDS or point at menus in WAND.</p></div></article>
+    <article><svg viewBox="0 0 32 32"><rect x="6" y="6" width="20" height="20" rx="4"/><rect x="12" y="12" width="8" height="8" rx="1"/><path d="M11 2v4m5-4v4m5-4v4M11 26v4m5-4v4m5-4v4M2 11h4m-4 5h4m-4 5h4m20-10h4m-4 5h4m-4 5h4"/></svg><div><h3 data-ru="Обработка на ПК">Local processing</h3><p data-ru="MediaPipe распознаёт движения на твоём компьютере.">MediaPipe detects hand movements on your PC.</p></div></article>
+  </div></div>
+  <section id="setup" class="wrap split">
+    <div><div class="kicker" data-ru="Первый запуск">Getting started</div><h2 data-ru="Настройка трекинга">Set up tracking</h2>
+      <ol>
+        <li><h3 data-ru="Запусти SteamVR">Start SteamVR</h3><p><a href="https://store.steampowered.com/app/250820/SteamVR/">SteamVR</a> <span data-ru="нужно запустить хотя бы один раз. Подключи веб-камеру или">needs to run at least once. Connect a webcam or</span> <a href="#phone" data-ru="настрой телефон">set up a phone</a>.</p></li>
+        <li><h3 data-ru="Открой VeyloHand">Open VeyloHand</h3><p data-ru="Выбери Setup для установки или запусти Portable. Разреши доступ к камере и выбери её в приложении.">Install with Setup or run Portable. Allow camera access and select your camera in the app.</p></li>
+        <li><h3 data-ru="Подключи контроллеры">Connect the controllers</h3><p><span data-ru="Если приложение попросит, установи">If prompted, install</span> <a href="https://github.com/gpsnmeajp/VirtualMotionTracker/releases/tag/v0.15">VMT v0.15</a> <span data-ru="через VeyloHand. Перезапусти SteamVR и нажми «Проверить».">through VeyloHand. Restart SteamVR and click Check again.</span></p></li>
+        <li><h3 data-ru="Откалибруй руки">Center your hands</h3><p><span data-ru="Выбери 1× или 0,5× под свой объектив. Покажи обе ладони и нажми в окне программы">Match the lens to your camera (1× or 0.5×). Hold both palms in view, focus the app and press</span> <kbd data-ru="Пробел">Space</kbd>.</p></li>
+      </ol>
+    </div>
+    <figure class="preview"><a href="docs/site/colors-en.png" target="_blank" rel="noopener"><img width="1320" height="800" src="docs/site/colors-en.png" loading="lazy" alt="VeyloHand 1.3.0"></a><figcaption><strong data-ru="Своя палитра">Custom palette</strong><p data-ru="В меню «Цвета» можно изменить интерфейс, значок окна и маркеры каждой руки. На снимке показаны демоданные версии 1.3.0.">Use Colors to customize the interface, window icon and markers for each hand. Shown with sample data in v1.3.0.</p></figcaption></figure>
+  </section>
+  <div class="band"><section id="gestures" class="wrap">
+    <div class="kicker" data-ru="Управление">Controls</div><h2 data-ru="Жесты в SteamVR">SteamVR gestures</h2>
+    <div class="moves">
+      <article><h3 data-ru="Хват">Grip</h3><p data-ru="Сожми руку в кулак, чтобы взять предмет. Разожми, чтобы отпустить.">Close your fist to grab an object. Open your hand to release it.</p></article>
+      <article><h3 data-ru="Спуск">Trigger</h3><p data-ru="Соедини большой и указательный пальцы. В HANDS можно просто согнуть указательный.">Pinch your thumb and index finger. In HANDS you can also curl your index finger.</p></article>
+      <article><h3 data-ru="Ходьба и поворот">Walk and turn</h3><p data-ru="Соедини большой и средний пальцы. Двигай левой рукой для ходьбы, правой в стороны для поворота.">Pinch thumb and middle finger. Move your left hand to walk or your right hand sideways to turn.</p></article>
+      <article><h3 data-ru="Меню SteamVR">SteamVR menu</h3><p data-ru="Удерживай большой палец и мизинец вместе около 0,6 секунды.">Hold your thumb and little finger together for about 0.6 seconds.</p></article>
+    </div>
+    <div class="keys"><kbd>G</kbd> HANDS / WAND <kbd>L</kbd> <span data-ru="Движение">Movement</span><kbd>M</kbd> <span data-ru="Зеркало">Mirror</span><kbd>C</kbd> <span data-ru="Камера на шлеме">Headset camera</span></div>
+  </section></div>
+  <section id="faq" class="wrap split">
+    <div><div class="kicker" data-ru="Помощь">Support</div><h2 data-ru="Вопросы и ответы">FAQ</h2><a class="doc" href="https://github.com/NOR4ENS/VeyloHand/blob/main/README.md"><span data-ru="Полная инструкция">Full guide</span> ↗</a></div>
+    <div>
+      <details id="phone"><summary data-ru="Как подключить телефон вместо веб-камеры?">Can I use my phone as a webcam?</summary><p><span data-ru="Установи">Install</span> <a href="https://iriun.com/">Iriun Webcam</a> <span data-ru="на ПК и телефон. Подключи их к одной сети Wi-Fi, открой оба приложения и разреши доступ к камере. Когда на ПК появится видео, обнови список камер в VeyloHand и выбери Iriun Webcam. Версия 1.3.0 использует телефон только как камеру.">on your PC and phone. Connect both to the same Wi-Fi, launch both apps and allow camera access. Once the PC shows video, refresh the VeyloHand camera list and select Iriun Webcam. In v1.3.0 the phone acts as a camera only.</span></p></details>
+      <details><summary data-ru="Чем отличаются Setup и Portable?">Setup or Portable?</summary><p data-ru="Setup добавляет ярлыки и деинсталлятор. Portable можно запустить без установки. Обе версии хранят настройки в AppData. Для виртуальных контроллеров обеим нужен драйвер VMT.">Setup adds shortcuts and an uninstaller. Portable runs without installation. Both save preferences in AppData and need the VMT driver for virtual controllers.</p></details>
+      <details><summary data-ru="Почему Windows предупреждает о файле?">Why does Windows show a warning?</summary><p data-ru="У файлов нет цифровой подписи. Сверь результат Get-FileHash в PowerShell со строкой для своего файла в SHA256SUMS.txt из того же релиза. Совпадение подтверждает целостность файла, но не личность издателя.">The executables are unsigned. Compare the PowerShell Get-FileHash result with your file’s line in SHA256SUMS.txt from the same release. A match checks file integrity, but cannot verify the publisher.</p></details>
+      <details><summary data-ru="Что делать, если руки дрожат или путаются?">What if tracking jitters or hands are swapped?</summary><p data-ru="Улучши освещение, держи пальцы в кадре и включи среднюю стабилизацию. Проверь зеркало и параметр «Поменять руки». После изменения положения камеры снова нажми Пробел. Глубина по одной камере определяется приблизительно.">Improve lighting, keep fingers visible and try medium stabilization. Check Mirror and Swap hands. Press Space again after moving the camera. Depth from one camera is an estimate.</p></details>
+      <details><summary data-ru="Почему VeyloHand ждёт VMT?">Why is VeyloHand waiting for VMT?</summary><p data-ru="Проверь, что дополнение VMT включено в SteamVR. Перезапусти SteamVR. По умолчанию команды идут на 127.0.0.1 через порт 39570, а для ответов нужен свободный порт 39571.">Check that VMT is enabled in SteamVR and restart SteamVR. Commands go to port 39570 on 127.0.0.1 by default. Leave port 39571 free for replies.</p></details>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#top"><img width="32" height="32" src="docs/icon.png" alt="">VeyloHand</a><span>Developed by Xypic</span><a href="https://github.com/NOR4ENS/VeyloHand/releases" data-ru="Все релизы">All releases</a><a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE">MIT License</a></div></footer>
+</body>
+</html>
