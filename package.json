@@ -1,0 +1,84 @@
+{
+  "name": "veylohand",
+  "version": "1.2.1",
+  "productName": "VeyloHand",
+  "description": "Webcam hand tracking and gesture controls for SteamVR via VMT",
+  "author": "Xypic",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/verify_math_osc.mjs && node tests/verify_tracking.mjs && node tests/verify_input.mjs && node tests/verify_lifecycle.mjs && node tests/verify_renderer.mjs && node tests/verify_i18n.mjs",
+    "smoke": "electron . --smoke-test",
+    "icon": "electron scripts/icon.cjs",
+    "build:web": "node scripts/build-web.cjs",
+    "checksums": "node scripts/checksums.cjs",
+    "build": "electron-builder --win --x64 --publish never && npm run checksums"
+  },
+  "devDependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.xypic.veylohand",
+    "productName": "VeyloHand",
+    "copyright": "Copyright © 2026 Xypic",
+    "compression": "maximum",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": ".",
+        "to": "legal",
+        "filter": ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/**/*"]
+      },
+      { "from": "build/icon.ico", "to": "icon.ico" },
+      {
+        "from": "assets/models",
+        "to": "models"
+      },
+      {
+        "from": "node_modules/@mediapipe/tasks-vision/wasm",
+        "to": "wasm"
+      },
+      {
+        "from": "node_modules/@mediapipe/tasks-vision",
+        "to": "mediapipe",
+        "filter": [
+          "vision_bundle.mjs"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "portable": {
+      "artifactName": "VeyloHand-${version}-Portable-x64.exe"
+    },
+    "nsis": {
+      "artifactName": "VeyloHand-${version}-Setup-x64.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "displayLanguageSelector": true,
+      "installerLanguages": ["en_US", "ru_RU"],
+      "multiLanguageInstaller": true,
+      "differentialPackage": false,
+      "runAfterFinish": false
+    },
+    "electronLanguages": [
+      "ru",
+      "en-US"
+    ]
+  }
+}

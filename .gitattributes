@@ -1,0 +1,6 @@
+* text=auto
+*.task binary
+*.png binary
+*.bmp binary
+*.ico binary
+*.nsh text eol=crlf

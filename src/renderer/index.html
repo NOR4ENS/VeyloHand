@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title data-i18n="title">VeyloHand · SteamVR hand tracking</title>
+  <link rel="stylesheet" href="/renderer/styles.css" />
+  <link rel="stylesheet" href="/renderer/appearance.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img id="themeIcon" class="brand-badge" src="/renderer/veylohand.svg" alt="" />
+        <div>
+          <h1>VeyloHand</h1>
+          <p class="subtitle"><span data-i18n="subtitle">Hand tracking for SteamVR</span> <span id="appVersion"></span></p>
+        </div>
+      </div>
+      <div class="status-pills">
+        <span id="pillVmt" class="pill pill-warn" data-i18n="checking">Checking VMT…</span>
+        <span id="pillFps" class="pill pill-muted" data-i18n-title="fpsTitle" title="Processed frames per second and average detection time">0 FPS</span>
+        <span id="pillDelegate" class="pill pill-muted" data-i18n="loadingAI">Loading AI…</span>
+        <span id="pillDriver" class="pill pill-muted" data-i18n="checkingDriver">Checking driver…</span>
+      </div>
+      <div class="appearance-controls">
+        <select id="languageSelect" class="select-input" data-i18n-title="language" title="Language" aria-label="Language">
+          <option value="en" lang="en">English</option>
+          <option value="ru" lang="ru">Русский</option>
+        </select>
+        <select id="themeSelect" class="select-input" data-i18n-title="theme" title="Theme" aria-label="Theme">
+          <option value="system" data-i18n="system">System</option>
+          <option value="dark" data-i18n="dark">Dark</option>
+          <option value="light" data-i18n="light">Light</option>
+          <option value="forest" data-i18n="forest">Forest</option>
+          <option value="gray" data-i18n="gray">Gray</option>
+          <option value="custom" data-i18n="custom">Custom</option>
+        </select>
+        <button type="button" class="btn edit-colors" id="editColors" aria-haspopup="dialog" aria-controls="colorDialog" data-i18n-title="editColors" aria-label="Customize colors">
+          <span class="color-pair" aria-hidden="true"></span><span data-i18n="colors">Colors</span>
+        </button>
+      </div>
+    </header>
+
+    <dialog id="colorDialog" aria-labelledby="colorsTitle">
+      <header class="palette-header">
+        <div><h2 id="colorsTitle" data-i18n="editColors">Customize colors</h2>
+          <p data-i18n="livePreview">Preview changes live. Save when ready.</p></div>
+        <button type="button" class="btn" id="closeColors" data-i18n-title="cancelColors" aria-label="Cancel">×</button>
+      </header>
+      <div class="palette-body">
+        <div class="palette-sample">
+          <img id="paletteIcon" width="48" height="48" alt="" />
+          <div><strong>VeyloHand</strong><small data-i18n="subtitle">Hand tracking for SteamVR</small></div>
+          <div class="palette-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="base-row">
+          <label for="colorBase" data-i18n="baseTheme">Base theme</label>
+          <select id="colorBase">
+            <option value="dark" data-i18n="dark">Dark</option>
+            <option value="light" data-i18n="light">Light</option>
+            <option value="forest" data-i18n="forest">Forest</option>
+            <option value="gray" data-i18n="gray">Gray</option>
+          </select>
+          <button type="button" class="btn" id="resetColors" data-i18n="resetColors">Reset colors</button>
+        </div>
+        <div id="colorGroups"></div>
+        <p id="paletteHint" role="status" data-i18n="colorHint">Pick a color or enter its HEX value.</p>
+      </div>
+      <footer class="palette-footer">
+        <button type="button" class="btn" id="cancelColors" data-i18n="cancelColors">Cancel</button>
+        <button type="button" class="btn btn-primary" id="saveColors" data-i18n="saveColors">Save palette</button>
+      </footer>
+    </dialog>
+
+    <section id="vmtBanner" class="vmt-banner hidden">
+      <div class="banner-text">
+        <strong id="bannerTitle" data-i18n="driverRequired">Set up VMT v0.15 for SteamVR</strong>
+        <span id="bannerDesc"></span>
+        <div id="installProgressWrap" class="progress-wrap hidden">
+          <div id="installProgressBar" class="progress-bar"></div>
+        </div>
+      </div>
+      <div class="banner-actions">
+        <button id="btnInstallVmt" class="btn btn-primary hidden" data-i18n="installVmt">Download and install VMT v0.15</button>
+        <button id="btnEnableVmt" class="btn btn-primary hidden" data-i18n="enableVmt">Enable VMT in SteamVR</button>
+        <button id="btnRefreshVmt" class="btn btn-secondary" data-i18n="recheck">Check again</button>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="preview-pane">
+        <div class="canvas-stage">
+          <canvas id="previewCanvas" width="1280" height="720"></canvas>
+          <div id="stageOverlay" class="stage-overlay">
+            <div id="stageMessage" role="status" class="stage-message" data-i18n="initializing">Starting MediaPipe and cameras…</div>
+          </div>
+        </div>
+
+        <div class="quick-bar">
+          <button id="btnToggleRun" aria-pressed="false" class="btn btn-primary" data-i18n="start">▶ Start tracking</button>
+          <button id="btnCalibrate" aria-keyshortcuts="Space" class="btn btn-secondary" data-i18n="calibrate">Center hands</button>
+          <button id="btnQuickMode" aria-keyshortcuts="G" class="btn btn-accent" data-i18n-title="keyMode" title="Toggle controller mode">HANDS</button>
+          <span id="calibrationStatus" role="status" class="calib-info" data-i18n="center">Center</span>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <div class="panel-tabs" role="tablist" data-i18n-title="panelSettings" aria-label="Settings">
+          <button id="tabTracking" type="button" role="tab" aria-selected="true" aria-controls="panelTracking" data-i18n="tabTracking">Tracking</button>
+          <button id="tabControls" type="button" role="tab" aria-selected="false" aria-controls="panelControls" tabindex="-1" data-i18n="tabControls">Controls</button>
+          <button id="tabMore" type="button" role="tab" aria-selected="false" aria-controls="panelMore" tabindex="-1" data-i18n="tabMore">More</button>
+        </div>
+
+        <section class="settings-panel" id="panelTracking" role="tabpanel" aria-labelledby="tabTracking">
+          <div class="card camera-card">
+            <h2 data-i18n="camera">Camera</h2>
+            <div class="camera-row">
+              <select id="cameraSelect" aria-describedby="cameraMeta" data-i18n-title="camera" title="Camera" aria-label="Camera" class="select-input"></select>
+              <button id="btnRefreshCameras" class="btn btn-icon" data-i18n-title="refreshCameras" title="Refresh camera list" aria-label="Refresh camera list">↻</button>
+            </div>
+            <p id="cameraMeta" class="hint-text" data-i18n="cameraHint">Choose a camera or press N to switch</p>
+            <div class="toggle-list">
+              <label class="toggle-row">
+                <span data-i18n="preview">Preview up to 30 FPS</span>
+                <input id="chkPreview" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span><span data-i18n="mirror">Mirror video</span> <kbd>M</kbd></span>
+                <input id="chkMirror" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span><span data-i18n="headsetCam">Headset camera</span> <kbd>C</kbd></span>
+                <input id="chkCamOnHmd" type="checkbox" />
+              </label>
+            </div>
+          </div>
+
+          <div class="card optics-card">
+            <h2 data-i18n="modeOptics">Tracking and lens</h2>
+            <div class="control-group">
+              <div class="control-label" id="smoothLevelLabel"><span data-i18n="stabilization">Stabilization</span> <kbd>S</kbd></div>
+              <div class="segmented" role="group" aria-labelledby="smoothLevelLabel" data-group="smoothLevel">
+                <button data-value="low" data-i18n="low">Low</button>
+                <button data-value="med" class="active" data-i18n="med">Medium</button>
+                <button data-value="high" data-i18n="high">High</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="control-label" id="lensModeLabel"><span data-i18n="lens">Lens</span> <kbd>W</kbd></div>
+              <div class="segmented" role="group" aria-labelledby="lensModeLabel" data-group="lensMode">
+                <button data-value="wide" class="active" data-i18n="wide">0.5× Wide</button>
+                <button data-value="normal" data-i18n="normal">1× Standard</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="control-label" id="spaceModeLabel"><span data-i18n="space">Reference space</span> <kbd>H</kbd></div>
+              <div class="segmented" role="group" aria-labelledby="spaceModeLabel" data-group="spaceMode">
+                <button data-value="auto" class="active" data-i18n="auto">Auto</button>
+                <button data-value="hmd" data-i18n="hmd">Headset</button>
+                <button data-value="room" data-i18n="room">Room</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="slider-header">
+                <label for="tiltSlider"><span data-i18n="tilt">Desk camera tilt</span> <kbd>[</kbd><kbd>]</kbd></label>
+                <div class="slider-actions">
+                  <span id="tiltValue" class="badge">0°</span>
+                  <button id="btnZeroTilt" data-i18n-title="resetTilt" title="Reset tilt" aria-label="Reset tilt" class="btn btn-mini" type="button">0°</button>
+                </div>
+              </div>
+              <input id="tiltSlider" data-i18n-title="tilt" title="Desk camera tilt" aria-label="Desk camera tilt" type="range" min="-60" max="60" step="5" value="0" />
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-panel" id="panelControls" role="tabpanel" aria-labelledby="tabControls" hidden>
+          <div class="card controller-card">
+            <h2 data-i18n="controller">Controller</h2>
+            <div class="control-group">
+              <div class="control-label" id="controlModeLabel"><span data-i18n="mode">Controller mode</span> <kbd>G</kbd></div>
+              <div class="segmented" role="group" aria-labelledby="controlModeLabel" data-group="controlMode">
+                <button data-value="hands" class="active" data-i18n="hands">HANDS · 3D</button>
+                <button data-value="wand" data-i18n="wand">WAND · Menu</button>
+              </div>
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-row">
+                <span><span data-i18n="flip">Rotate palms 180°</span> <kbd>F</kbd></span>
+                <input id="chkFlipPalm" type="checkbox" />
+              </label>
+              <label class="toggle-row">
+                <span data-i18n="swap">Swap hands (L ↔ R)</span>
+                <input id="chkSwapHands" type="checkbox" />
+              </label>
+              <label class="toggle-row">
+                <span data-i18n="gestures">Trigger, grip and button gestures</span>
+                <input id="chkGesturesEnabled" type="checkbox" checked />
+              </label>
+            </div>
+          </div>
+
+          <div class="card movement-card">
+            <h2 data-i18n="movement">Movement and turning</h2>
+
+            <div class="control-group">
+              <div class="control-label" id="locoSourceLabel"><span data-i18n="movementInput">Movement input</span> <kbd>L</kbd></div>
+              <div class="segmented" role="group" aria-labelledby="locoSourceLabel" data-group="locoSource">
+                <button data-value="gesture" class="active" data-i18n="gesture">Gestures</button>
+                <button data-value="keyboard" data-i18n="keyboard">Keyboard</button>
+                <button data-value="off" data-i18n="off">Off</button>
+              </div>
+            </div>
+
+            <div id="locoGestureOptions" class="subpanel">
+              <div class="control-group">
+                <div class="control-label" id="locoAxisLabel" data-i18n="axis">Forward motion · left hand</div>
+                <div class="segmented" role="group" aria-labelledby="locoAxisLabel" data-group="locoAxis">
+                  <button data-value="xy" class="active" data-i18n="xy">Up / down (2D)</button>
+                  <button data-value="xz" data-i18n="xz">Forward / back (3D)</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <div class="control-label" id="locoSensitivityLabel" data-i18n="sensitivity">Stick sensitivity</div>
+                <div class="segmented" role="group" aria-labelledby="locoSensitivityLabel" data-group="locoSensitivity">
+                  <button data-value="low" data-i18n="low">Low</button>
+                  <button data-value="med" class="active" data-i18n="med">Medium</button>
+                  <button data-value="high" data-i18n="high">High</button>
+                </div>
+              </div>
+
+              <div class="toggle-list">
+                <label class="toggle-row">
+                  <span data-i18n="sprint">Auto-sprint when moving forward</span>
+                  <input id="chkLocoAutoSprint" type="checkbox" />
+                </label>
+              </div>
+
+              <p class="hint-text loco-hints">
+                <strong data-i18n="pinch">Pinch your thumb and middle finger.</strong><br />
+                <span data-i18n="moveHelp">Move your left hand to walk. Move your right hand sideways to turn.</span>
+              </p>
+            </div>
+
+            <div id="locoKeyboardOptions" class="subpanel hidden">
+              <div class="control-group">
+                <div class="control-label" id="locoKeyPresetLabel" data-i18n="layout">Movement keys · left stick</div>
+                <div class="segmented" role="group" aria-labelledby="locoKeyPresetLabel" data-group="locoKeyPreset">
+                  <button data-value="wasd" class="active">WASD + Q/E</button>
+                  <button data-value="arrows" data-i18n="arrows">Arrows + Q/E</button>
+                </div>
+              </div>
+
+              <div class="toggle-list">
+                <label class="toggle-row">
+                  <span data-i18n="shift">Hold Shift to sprint</span>
+                  <input id="chkLocoSprint" type="checkbox" checked />
+                </label>
+              </div>
+
+              <div id="locoLiveStatus" class="loco-live-pill"></div>
+
+              <p class="hint-text loco-hints">
+                <span data-i18n="globalHelp">Works in full-screen VR games. Gamepads are supported too.</span>
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-panel" id="panelMore" role="tabpanel" aria-labelledby="tabMore" hidden>
+          <details class="card collapsible">
+            <summary data-i18n="network">OSC and VMT settings</summary>
+            <div class="osc-grid">
+              <input id="oscIp" type="text" value="127.0.0.1" data-i18n-title="ip" title="VMT address" aria-label="VMT address" placeholder="IP" />
+              <input id="oscPort" type="number" value="39570" min="1" max="65535" data-i18n-title="port" data-i18n-placeholder="port" title="Port" aria-label="Port" placeholder="Port" />
+              <button id="btnApplyOsc" class="btn btn-secondary" type="button" data-i18n="apply">Apply</button>
+            </div>
+            <p id="settingsPathInfo" class="hint-text settings-path"></p>
+            <div class="reset-row">
+              <button id="btnResetSettings" class="btn btn-danger-ghost" type="button" data-i18n="reset">Reset settings</button>
+            </div>
+          </details>
+
+          <details class="card collapsible" open>
+            <summary data-i18n="shortcuts">Gestures and shortcuts</summary>
+            <ul class="cheatsheet">
+              <li><strong>HANDS</strong> · <span data-i18n="handsHelp">Five fingers move independently. Make a fist for Grip. Bend your index finger or pinch it against your thumb for Trigger.</span></li>
+              <li><strong>WAND</strong> · <span data-i18n="wandHelp">Make a fist for Grip. Pinch your thumb and index finger for Trigger, ring finger for A, or middle finger for B when gesture movement is off.</span></li>
+              <li><strong>System</strong> · <span data-i18n="systemHelp">Pinch your thumb and little finger for about 0.6 seconds to open the SteamVR menu.</span></li>
+              <li class="shortcut"><kbd>SPACE</kbd><span data-i18n="keyCenter">Center hands</span></li>
+              <li class="shortcut"><kbd>G</kbd><span data-i18n="keyMode">Toggle controller mode</span></li>
+              <li class="shortcut"><kbd>L</kbd><span data-i18n="keyMove">Toggle movement</span></li>
+              <li class="shortcut"><kbd>S / W</kbd><span data-i18n="keyLens">Stabilization and lens (when WASD is off)</span></li>
+              <li class="shortcut"><kbd>F / M</kbd><span data-i18n="keyFlip">Rotate palms and mirror video</span></li>
+              <li class="shortcut"><kbd>H / C</kbd><span data-i18n="keyCamera">Reference space and camera position</span></li>
+              <li class="shortcut"><kbd>[ / ]</kbd><span data-i18n="keyTilt">Adjust desk camera tilt</span></li>
+              <li class="shortcut"><kbd>N / 0–5</kbd><span data-i18n="keySwitch">Switch cameras</span></li>
+            </ul>
+          </details>
+          <button id="btnLicenses" type="button" class="btn btn-secondary" data-i18n="licenses">Licenses</button>
+          <p id="licenseError" role="status" class="hint-text hidden" data-i18n="licenseError">Could not open the licenses folder.</p>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="/renderer/renderer.js"></script>
+</body>
+</html>

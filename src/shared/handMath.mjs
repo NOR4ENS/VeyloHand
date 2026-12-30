@@ -1,0 +1,1103 @@
+// Точная 6DoF-математика, 31-костный базис VMT OpenVR, 1€-фильтры и распознавание жестов.
+
+export const VMT_DISABLE = 0;
+export const VMT_ENABLE_LEFT_KNUCKLES = 5;
+export const VMT_ENABLE_RIGHT_KNUCKLES = 6;
+
+export const LEFT_DEVICE_IDX = 1;
+export const RIGHT_DEVICE_IDX = 2;
+
+export const PALM_PAIRS = [
+  [0, 5],
+  [0, 9],
+  [0, 17],
+  [5, 9],
+  [9, 13],
+  [13, 17],
+  [5, 17],
+];
+
+// Индексы соединений MediaPipe Hands для отрисовки скелета на canvas
+export const HAND_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
+
+// Точные базисы и смещения центра ладони 31-костного скелета OpenVR (из driver_vmt.dll)
+export const HAND_B_LOCAL_RIGHT_T = [
+  [-0.051740, -0.594853, 0.802167],
+  [0.085914, -0.802917, -0.589868],
+  [0.994958, 0.038398, 0.092650],
+];
+
+export const HAND_B_LOCAL_LEFT_T = [
+  [-0.051740, 0.594853, -0.802167],
+  [-0.085914, -0.802917, -0.589868],
+  [-0.994958, 0.038398, 0.092650],
+];
+
+export const HAND_PALM_OFFSET_RIGHT = [0.0396, -0.0051, 0.1180];
+export const HAND_PALM_OFFSET_LEFT = [-0.0396, -0.0051, 0.1180];
+
+export const LENS_PRESETS = {
+  wide: { label: "0.5x", focalX: 0.46, refDist: 0.55, xyGain: 1.05, zGain: 1.00 },
+  normal: { label: "1x", focalX: 0.85, refDist: 0.48, xyGain: 1.25, zGain: 1.15 },
+};
+
+export const SMOOTH_PRESETS = {
+  low: {
+    posMc: 1.50, posBeta: 0.060, posDz: 0.002,
+    distMc: 0.60, distBeta: 0.035,
+    motion: { thresholdM: 0.006, gain: 220, maxHz: 8 },
+    rotMc: 2.30, rotBeta: 0.065, rotDzDeg: 0.6,
+  },
+  med: {
+    posMc: 0.85, posBeta: 0.030, posDz: 0.004,
+    distMc: 0.35, distBeta: 0.018,
+    motion: { thresholdM: 0.009, gain: 160, maxHz: 5 },
+    rotMc: 1.45, rotBeta: 0.040, rotDzDeg: 1.1,
+  },
+  high: {
+    posMc: 0.48, posBeta: 0.014, posDz: 0.007,
+    distMc: 0.21, distBeta: 0.009,
+    motion: { thresholdM: 0.013, gain: 110, maxHz: 3 },
+    rotMc: 0.90, rotBeta: 0.022, rotDzDeg: 1.9,
+  },
+};
+
+export const LOCO_SENSITIVITY = {
+  low: { deadzone: 0.025, maxTravel: 0.18 },
+  med: { deadzone: 0.020, maxTravel: 0.13 },
+  high: { deadzone: 0.015, maxTravel: 0.09 },
+};
+
+export function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function vSub(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function vScale(a, s) {
+  return [a[0] * s, a[1] * s, a[2] * s];
+}
+
+function vDot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function vCross(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function vNorm(a) {
+  return Math.hypot(a[0], a[1], a[2]);
+}
+
+function vNormalize(a, fallback = [0, 0, 1]) {
+  const n = Math.hypot(a[0], a[1], a[2]);
+  if (n < 1e-6) return [...fallback];
+  return [a[0] / n, a[1] / n, a[2] / n];
+}
+
+export function vAngle(v1, v2) {
+  const n1 = vNorm(v1);
+  const n2 = vNorm(v2);
+  if (n1 < 1e-6 || n2 < 1e-6) return 0.0;
+  const c = clamp(vDot(v1, v2) / (n1 * n2), -1.0, 1.0);
+  return Math.acos(c);
+}
+
+export function rotateVecX(v, deg) {
+  const rad = (deg * Math.PI) / 180.0;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+}
+
+export function mat3FromCols(c0, c1, c2) {
+  return [
+    [c0[0], c1[0], c2[0]],
+    [c0[1], c1[1], c2[1]],
+    [c0[2], c1[2], c2[2]],
+  ];
+}
+
+export function mat3Mul(A, B) {
+  const out = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      out[i][j] = A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j];
+    }
+  }
+  return out;
+}
+
+export function mat3ToQuat(M) {
+  const m00 = M[0][0], m01 = M[0][1], m02 = M[0][2];
+  const m10 = M[1][0], m11 = M[1][1], m12 = M[1][2];
+  const m20 = M[2][0], m21 = M[2][1], m22 = M[2][2];
+  const trace = m00 + m11 + m22;
+  let qx, qy, qz, qw;
+  if (trace > 0.0) {
+    const s = 2.0 * Math.sqrt(trace + 1.0);
+    qw = 0.25 * s;
+    qx = (m21 - m12) / s;
+    qy = (m02 - m20) / s;
+    qz = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m00 - m11 - m22);
+    qw = (m21 - m12) / s;
+    qx = 0.25 * s;
+    qy = (m01 + m10) / s;
+    qz = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m11 - m00 - m22);
+    qw = (m02 - m20) / s;
+    qx = (m01 + m10) / s;
+    qy = 0.25 * s;
+    qz = (m12 + m21) / s;
+  } else {
+    const s = 2.0 * Math.sqrt(1.0 + m22 - m00 - m11);
+    qw = (m10 - m01) / s;
+    qx = (m02 + m20) / s;
+    qy = (m12 + m21) / s;
+    qz = 0.25 * s;
+  }
+  const norm = Math.hypot(qx, qy, qz, qw);
+  if (norm < 1e-8) return [0.0, 0.0, 0.0, 1.0];
+  return [qx / norm, qy / norm, qz / norm, qw / norm];
+}
+
+export function quatApply(q, v) {
+  const [qx, qy, qz, qw] = q;
+  const u = [qx, qy, qz];
+  const t = vScale(vCross(u, v), 2.0);
+  const ct = vCross(u, t);
+  return [
+    v[0] + qw * t[0] + ct[0],
+    v[1] + qw * t[1] + ct[1],
+    v[2] + qw * t[2] + ct[2],
+  ];
+}
+
+function smoothingFactor(dt, cutoff) {
+  const tau = 1.0 / (2.0 * Math.PI * cutoff);
+  return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
+}
+
+export class OneEuroFilterVec {
+  constructor({
+    minCutoff = 1.3,
+    beta = 0.045,
+    dCutoff = 1.0,
+    deadzone = 0.0,
+    maxStep = null,
+    motion = null,
+  } = {}) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = dCutoff;
+    this.deadzone = deadzone;
+    this.maxStep = maxStep;
+    this.motion = motion;
+    this.xPrev = null;
+    this.dxPrev = null;
+    this.tPrev = null;
+  }
+
+  reset() {
+    this.xPrev = null;
+    this.dxPrev = null;
+    this.tPrev = null;
+  }
+
+  filter(xIn, t, damp = 1.0) {
+    const x = Array.from(xIn, Number);
+    const n = x.length;
+    if (this.tPrev === null || this.xPrev === null || this.dxPrev === null) {
+      this.xPrev = x.slice();
+      this.dxPrev = new Array(n).fill(0.0);
+      this.tPrev = t;
+      return x.slice();
+    }
+
+    const dt = Math.max(t - this.tPrev, 1e-4);
+    this.tPrev = t;
+
+    const delta = new Array(n);
+    let distSq = 0.0;
+    for (let i = 0; i < n; i++) {
+      delta[i] = x[i] - this.xPrev[i];
+      distSq += delta[i] * delta[i];
+    }
+    let dist = Math.sqrt(distSq);
+
+    if (this.maxStep !== null && dist > this.maxStep && dist > 1e-8) {
+      const ratio = this.maxStep / dist;
+      for (let i = 0; i < n; i++) {
+        delta[i] *= ratio;
+        x[i] = this.xPrev[i] + delta[i];
+      }
+      dist = this.maxStep;
+    }
+
+    const aD = smoothingFactor(dt, this.dCutoff);
+    let dxNormSq = 0.0;
+    const dxHat = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const dx = delta[i] / dt;
+      dxHat[i] = aD * dx + (1.0 - aD) * this.dxPrev[i];
+      dxNormSq += dxHat[i] * dxHat[i];
+    }
+
+    let dzScale = 1.0;
+    if (this.deadzone > 0.0 && dist < this.deadzone) {
+      const r = dist / this.deadzone;
+      dzScale = Math.max(0.08, r * r);
+    }
+
+    const speed = Math.sqrt(dxNormSq);
+    let cutoff = this.minCutoff + this.beta * speed;
+    if (this.motion) {
+      // Направленный сдвиг в метрах почти не зависит от FPS. В покое шум
+      // меняет знак и гасится фильтром производной, при движении растёт срез.
+      const { thresholdM, gain, maxHz } = this.motion;
+      cutoff = Math.min(maxHz, cutoff + gain * Math.max(0, speed * dt - thresholdM));
+    }
+    cutoff *= Math.max(damp, 1e-3) * dzScale;
+    const a = smoothingFactor(dt, cutoff);
+    const xHat = new Array(n);
+    for (let i = 0; i < n; i++) {
+      xHat[i] = a * x[i] + (1.0 - a) * this.xPrev[i];
+    }
+
+    this.xPrev = xHat;
+    this.dxPrev = dxHat;
+    return xHat.slice();
+  }
+}
+
+export class QuaternionSmoother {
+  constructor({
+    minCutoff = 1.35,
+    beta = 0.035,
+    deadzoneDeg = 1.2,
+    glitchAngleDeg = 85.0,
+  } = {}) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.deadzoneDeg = deadzoneDeg;
+    this.glitchAngleDeg = glitchAngleDeg;
+    this.qPrev = null;
+    this.tPrev = null;
+    this._glitchCount = 0;
+  }
+
+  reset() {
+    this.qPrev = null;
+    this.tPrev = null;
+    this._glitchCount = 0;
+  }
+
+  filter(qNew, t, damp = 1.0) {
+    const norm = Math.hypot(qNew[0], qNew[1], qNew[2], qNew[3]);
+    if (norm < 1e-8) return [0.0, 0.0, 0.0, 1.0];
+    let q = [qNew[0] / norm, qNew[1] / norm, qNew[2] / norm, qNew[3] / norm];
+
+    if (this.qPrev === null || this.tPrev === null) {
+      this.qPrev = q.slice();
+      this.tPrev = t;
+      this._glitchCount = 0;
+      return q.slice();
+    }
+
+    const dt = Math.max(t - this.tPrev, 1e-4);
+    this.tPrev = t;
+
+    let dot = this.qPrev[0] * q[0] + this.qPrev[1] * q[1] + this.qPrev[2] * q[2] + this.qPrev[3] * q[3];
+    if (dot < 0.0) {
+      q = [-q[0], -q[1], -q[2], -q[3]];
+      dot = -dot;
+    }
+
+    const dotClamped = clamp(dot, -1.0, 1.0);
+    const angle = 2.0 * Math.acos(dotClamped);
+
+    if ((angle * 180.0) / Math.PI > this.glitchAngleDeg && this._glitchCount < 1) {
+      this._glitchCount += 1;
+      return this.qPrev.slice();
+    }
+    this._glitchCount = 0;
+
+    const dzRad = (this.deadzoneDeg * Math.PI) / 180.0;
+    let dzScale = 1.0;
+    if (dzRad > 0.0 && angle < dzRad) {
+      const r = angle / dzRad;
+      dzScale = Math.max(0.08, r * r);
+    }
+
+    const angVel = angle / dt;
+    const cutoff = (this.minCutoff + this.beta * angVel) * Math.max(damp, 1e-3) * dzScale;
+    const alpha = smoothingFactor(dt, cutoff);
+
+    const b0 = (1.0 - alpha) * this.qPrev[0] + alpha * q[0];
+    const b1 = (1.0 - alpha) * this.qPrev[1] + alpha * q[1];
+    const b2 = (1.0 - alpha) * this.qPrev[2] + alpha * q[2];
+    const b3 = (1.0 - alpha) * this.qPrev[3] + alpha * q[3];
+    const bNorm = Math.max(Math.hypot(b0, b1, b2, b3), 1e-8);
+    const blended = [b0 / bNorm, b1 / bNorm, b2 / bNorm, b3 / bNorm];
+
+    this.qPrev = blended;
+    return blended.slice();
+  }
+}
+
+export class HandTrackerState {
+  constructor(label, deviceIdx, vmtEnableCode) {
+    this.label = label;
+    this.deviceIdx = deviceIdx;
+    this.vmtEnableCode = vmtEnableCode;
+
+    this.xyFilter = new OneEuroFilterVec();
+    this.zFilter = new OneEuroFilterVec();
+    this.lastMeasurement = null;
+    this.pendingJump = null;
+    this.curlFilter = new OneEuroFilterVec({ minCutoff: 3.2, beta: 0.18 });
+    this.pinchFilter = new OneEuroFilterVec({ minCutoff: 4.5, beta: 0.25 });
+    this.quatFilter = new QuaternionSmoother({ minCutoff: 1.45, beta: 0.040, deadzoneDeg: 1.1 });
+
+    this.lastSeenTime = 0.0;
+    this.activeInVr = false;
+    this.lastPos = [0.0, 1.0, -0.4];
+    this.lastQuat = [0.0, 0.0, 0.0, 1.0];
+    this.lastCurls = [0.0, 0.0, 0.0, 0.0, 0.0];
+    this.lastUv = null;
+    this.labelConflictSince = null;
+
+    this.triggerClicked = false;
+    this.trigOnFrames = 0;
+    this.trigOffFrames = 0;
+
+    this.gripClicked = false;
+    this.gripOnFrames = 0;
+    this.gripOffFrames = 0;
+
+    this.btnAPressed = false;
+    this.btnAOnFrames = 0;
+    this.btnAOffFrames = 0;
+
+    this.btnBPressed = false;
+    this.btnBOnFrames = 0;
+    this.btnBOffFrames = 0;
+
+    this.btnSysPressed = false;
+    this.sysPinchStart = null;
+
+    this.locoActive = false;
+    this.locoOnFrames = 0;
+    this.locoOffFrames = 0;
+    this.locoAnchorPos = null;
+    this.locoAnchorUv = null;
+    this.joyX = 0.0;
+    this.joyY = 0.0;
+    this.joyTouch = false;
+    this.joyClick = false;
+
+    this.rawCamX = 0.0;
+    this.rawCamY = 0.0;
+    this.rawDist = 0.55;
+    this.applySmoothPreset('med', 'hands');
+  }
+
+  applySmoothPreset(smoothLevel, controlMode, resetFilters = false) {
+    const sp = SMOOTH_PRESETS[smoothLevel] || SMOOTH_PRESETS.med;
+    this.xyFilter.minCutoff = sp.posMc;
+    this.xyFilter.beta = sp.posBeta;
+    this.xyFilter.deadzone = sp.posDz;
+    this.xyFilter.motion = sp.motion;
+    this.zFilter.minCutoff = sp.distMc;
+    this.zFilter.beta = sp.distBeta;
+    this.zFilter.deadzone = sp.posDz;
+    this.zFilter.motion = sp.motion;
+
+    this.quatFilter.minCutoff = sp.rotMc;
+    this.quatFilter.beta = sp.rotBeta;
+    this.quatFilter.deadzoneDeg = sp.rotDzDeg;
+
+    if (controlMode === "hands") {
+      this.curlFilter.minCutoff = 3.2;
+      this.curlFilter.beta = 0.18;
+    } else {
+      this.curlFilter.minCutoff = 2.0;
+      this.curlFilter.beta = 0.06;
+    }
+
+    if (resetFilters) {
+      this.resetPose();
+    }
+  }
+
+  filterPosition(position, nowSec) {
+    // Большой скачок принимаем со второго кадра в том же направлении.
+    // Не подмешиваем одиночный выброс даже в оценку скорости фильтров.
+    if (this.lastMeasurement) {
+      const dt = nowSec - this.xyFilter.tPrev;
+      const delta = vSub(position, this.lastMeasurement);
+      const distance = vNorm(delta);
+      if (distance > Math.max(0.09, 2.5 * dt) &&
+          (!this.pendingJump || vDot(delta, this.pendingJump) < 0.5 * distance * vNorm(this.pendingJump))) {
+        this.pendingJump = delta;
+        return [...this.xyFilter.xPrev, this.zFilter.xPrev[0]];
+      }
+    }
+    this.pendingJump = null;
+    this.lastMeasurement = position.slice();
+    // XY и Z фильтруются параллельно. Шум глубины не ускоряет движение по XY.
+    const xy = this.xyFilter.filter([position[0], position[1]], nowSec);
+    const z = this.zFilter.filter([position[2]], nowSec);
+    return [xy[0], xy[1], z[0]];
+  }
+
+  resetLocomotion() {
+    this.locoActive = false;
+    this.locoOnFrames = 0;
+    this.locoOffFrames = 0;
+    this.locoAnchorPos = null;
+    this.locoAnchorUv = null;
+    this.joyX = 0.0;
+    this.joyY = 0.0;
+    this.joyTouch = false;
+    this.joyClick = false;
+  }
+
+  resetPose() {
+    this.xyFilter.reset();
+    this.zFilter.reset();
+    this.lastMeasurement = null;
+    this.pendingJump = null;
+    this.labelConflictSince = null;
+    this.quatFilter.reset();
+    this.pinchFilter.reset();
+    this.lastUv = null;
+    this.resetLocomotion();
+  }
+
+  resetInputs() {
+    this.lastCurls = [0.0, 0.0, 0.0, 0.0, 0.0];
+    this.triggerClicked = false;
+    this.trigOnFrames = 0;
+    this.trigOffFrames = 0;
+    this.gripClicked = false;
+    this.gripOnFrames = 0;
+    this.gripOffFrames = 0;
+    this.btnAPressed = false;
+    this.btnAOnFrames = 0;
+    this.btnAOffFrames = 0;
+    this.btnBPressed = false;
+    this.btnBOnFrames = 0;
+    this.btnBOffFrames = 0;
+    this.btnSysPressed = false;
+    this.sysPinchStart = null;
+    this.resetLocomotion();
+  }
+}
+
+export function compute3dFingerCurls(worldPts) {
+  const curls = [0, 0, 0, 0, 0];
+
+  const angThumb =
+    vAngle(vSub(worldPts[2], worldPts[1]), vSub(worldPts[3], worldPts[2])) +
+    vAngle(vSub(worldPts[3], worldPts[2]), vSub(worldPts[4], worldPts[3]));
+  const palmWidth = Math.max(vNorm(vSub(worldPts[5], worldPts[17])), 0.04);
+  const thumbAcross = vNorm(vSub(worldPts[4], worldPts[17])) / palmWidth;
+  const curlThumbAng = clamp((angThumb - 0.18) / 1.05, 0.0, 1.0);
+  const curlThumbPos = clamp((1.40 - thumbAcross) / 0.65, 0.0, 1.0);
+  curls[0] = clamp(0.60 * curlThumbAng + 0.40 * curlThumbPos, 0.0, 1.0);
+
+  const fingerChains = [
+    [1, 5, 6, 7, 8],
+    [2, 9, 10, 11, 12],
+    [3, 13, 14, 15, 16],
+    [4, 17, 18, 19, 20],
+  ];
+  for (const [outIdx, mcp, pip, dip, tip] of fingerChains) {
+    const v0 = vSub(worldPts[mcp], worldPts[0]);
+    const v1 = vSub(worldPts[pip], worldPts[mcp]);
+    const v2 = vSub(worldPts[dip], worldPts[pip]);
+    const v3 = vSub(worldPts[tip], worldPts[dip]);
+    const totalBend = vAngle(v0, v1) + vAngle(v1, v2) + vAngle(v2, v3);
+    curls[outIdx] = clamp((totalBend - 0.22) / 2.40, 0.0, 1.0);
+  }
+
+  return curls;
+}
+
+export function computePinchStrength(imgPts, worldPts, tipIdx, aspectHOverW) {
+  const palm3d = Math.max(vNorm(vSub(worldPts[0], worldPts[9])), 0.05);
+  const ratio3d = vNorm(vSub(worldPts[4], worldPts[tipIdx])) / palm3d;
+  const s3d = clamp((0.64 - ratio3d) / (0.64 - 0.28), 0.0, 1.0);
+
+  const palm2d = Math.max(
+    Math.hypot(imgPts[0][0] - imgPts[9][0], (imgPts[0][1] - imgPts[9][1]) * aspectHOverW),
+    0.04
+  );
+  const tip2d = Math.hypot(
+    imgPts[4][0] - imgPts[tipIdx][0],
+    (imgPts[4][1] - imgPts[tipIdx][1]) * aspectHOverW
+  );
+  const ratio2d = tip2d / palm2d;
+  const s2d = clamp((0.60 - ratio2d) / (0.60 - 0.24), 0.0, 1.0);
+
+  return Math.min(s3d, s2d);
+}
+
+export function computeRawDepth(imgPts, worldPts, aspectHOverW, focalX = 0.46) {
+  let s2dSq = 0.0;
+  let s3dProjSq = 0.0;
+  let s3dFullSq = 0.0;
+  for (const [i, j] of PALM_PAIRS) {
+    const du = imgPts[i][0] - imgPts[j][0];
+    const dv = (imgPts[i][1] - imgPts[j][1]) * aspectHOverW;
+    s2dSq += du * du + dv * dv;
+
+    const dwx = worldPts[i][0] - worldPts[j][0];
+    const dwy = worldPts[i][1] - worldPts[j][1];
+    const dwz = worldPts[i][2] - worldPts[j][2];
+    s3dProjSq += dwx * dwx + dwy * dwy;
+    s3dFullSq += dwx * dwx + dwy * dwy + dwz * dwz;
+  }
+
+  const s2d = Math.sqrt(Math.max(s2dSq, 1e-8));
+  const s3dProj = Math.sqrt(Math.max(s3dProjSq, 1e-8));
+  const s3dFull = Math.sqrt(Math.max(s3dFullSq, 1e-8));
+  const s3dEff = Math.max(s3dProj, 0.58 * s3dFull);
+  return clamp(focalX * (s3dEff / s2d), 0.15, 1.85);
+}
+
+export function compute6DofPose(
+  imgPts,
+  worldPts,
+  handLabel,
+  aspectHOverW,
+  cameraOnHmd,
+  controlMode,
+  cameraTiltDeg = 0.0,
+  focalX = 0.46,
+  flipPalm = false,
+  distOverride = null
+) {
+  const distM = distOverride === null
+    ? computeRawDepth(imgPts, worldPts, aspectHOverW, focalX)
+    : Number(distOverride);
+
+  const palmUvX = 0.25 * (imgPts[0][0] + imgPts[5][0] + imgPts[9][0] + imgPts[17][0]);
+  const palmUvY = 0.25 * (imgPts[0][1] + imgPts[5][1] + imgPts[9][1] + imgPts[17][1]);
+  const camX = ((palmUvX - 0.5) / focalX) * distM;
+  const camY = ((-(palmUvY - 0.5) * aspectHOverW) / focalX) * distM;
+
+  const rotZScale = 0.85;
+  const zSign = cameraOnHmd ? -1.0 : 1.0;
+  const ovrIdx = [0, 5, 9, 13, 17];
+  const ovrPts = {};
+  for (const idx of ovrIdx) {
+    const p = worldPts[idx];
+    let pt = [p[0], -p[1], p[2] * zSign * rotZScale];
+    if (Math.abs(cameraTiltDeg) > 1e-3) {
+      pt = rotateVecX(pt, -cameraTiltDeg);
+    }
+    ovrPts[idx] = pt;
+  }
+
+  const mid5_13 = vScale(
+    [
+      ovrPts[5][0] + ovrPts[13][0],
+      ovrPts[5][1] + ovrPts[13][1],
+      ovrPts[5][2] + ovrPts[13][2],
+    ],
+    0.5
+  );
+  const palmMid = vScale(
+    [
+      ovrPts[9][0] + mid5_13[0],
+      ovrPts[9][1] + mid5_13[1],
+      ovrPts[9][2] + mid5_13[2],
+    ],
+    0.5
+  );
+
+  const uUp = vNormalize(vSub(palmMid, ovrPts[0]), [0, 1, 0]);
+  let uRight =
+    handLabel === "Right"
+      ? vNormalize(vSub(ovrPts[17], ovrPts[5]), [1, 0, 0])
+      : vNormalize(vSub(ovrPts[5], ovrPts[17]), [1, 0, 0]);
+
+  let zPalm = vNormalize(vCross(uRight, uUp), [0, 0, 1]);
+  const palmFacing = Math.abs(zPalm[2]);
+
+  if (flipPalm) {
+    uRight = vScale(uRight, -1.0);
+    zPalm = vScale(zPalm, -1.0);
+  }
+
+  let rotMat;
+  if (controlMode === "wand") {
+    const zAxis = vScale(uUp, -1.0);
+    const proj = vDot(zPalm, zAxis);
+    const yAxisInit = vNormalize(vSub(zPalm, vScale(zAxis, proj)), [0, 0, 1]);
+    const xAxis = vNormalize(vCross(yAxisInit, zAxis), [1, 0, 0]);
+    const yAxis = vCross(zAxis, xAxis);
+    rotMat = mat3FromCols(xAxis, yAxis, zAxis);
+  } else {
+    const proj = vDot(uUp, zPalm);
+    const wUpInit = vNormalize(vSub(uUp, vScale(zPalm, proj)), [0, 1, 0]);
+    const wRight = vNormalize(vCross(wUpInit, zPalm), [1, 0, 0]);
+    const wUp = vCross(zPalm, wRight);
+    const bWorld = mat3FromCols(wRight, wUp, zPalm);
+    const bLocalT = handLabel === "Right" ? HAND_B_LOCAL_RIGHT_T : HAND_B_LOCAL_LEFT_T;
+    rotMat = mat3Mul(bWorld, bLocalT);
+  }
+
+  const quat = mat3ToQuat(rotMat);
+  return { camX, camY, distM, quat, palmFacing };
+}
+
+function uvDist(a, b) {
+  if (!a || !b) return 99.0;
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+// @mediapipe/tasks-vision HandLandmarker возвращает метки с точки зрения незеркального кадра
+// (в отличие от legacy mediapipe.solutions.hands), поэтому при mirrorFrame=true инвертируем L/R.
+export function resolveHandLabel(rawCategoryName, mirrorFrame, swapHands = false) {
+  let label = rawCategoryName === 'Left' ? 'Left' : 'Right';
+  if (mirrorFrame) {
+    label = label === 'Right' ? 'Left' : 'Right';
+  }
+  if (swapHands) {
+    label = label === 'Right' ? 'Left' : 'Right';
+  }
+  return label;
+}
+
+export function assignHandDetections(detections, trackers, nowSec) {
+  if (!Array.isArray(detections) || detections.length !== 1) {
+    if (trackers?.Left) trackers.Left.labelConflictSince = null;
+    if (trackers?.Right) trackers.Right.labelConflictSince = null;
+  }
+  if (!Array.isArray(detections) || detections.length === 0) {
+    return [];
+  }
+
+  if (detections.length === 1) {
+    const d = detections[0];
+    let label = d.rawLabel === 'Left' ? 'Left' : 'Right';
+    const other = label === 'Left' ? 'Right' : 'Left';
+    const cand = trackers && trackers[label];
+    const prev = trackers && trackers[other];
+    if (cand) cand.labelConflictSince = null;
+    if (
+      cand &&
+      prev &&
+      (!cand.lastUv || nowSec - cand.lastSeenTime > 0.35) &&
+      nowSec - prev.lastSeenTime < 0.40 &&
+      prev.lastUv &&
+      uvDist(d.uv, prev.lastUv) < 0.22
+    ) {
+      // lastSeenTime обновляется и на спорных кадрах. Ограничиваем именно
+      // непрерывный конфликт, чтобы первая ошибка не закреплялась навсегда.
+      prev.labelConflictSince ??= nowSec;
+      const holdSec = d.score >= 0.85 ? 0.10 : 0.25;
+      if (nowSec - prev.labelConflictSince < holdSec) {
+        label = other;
+      } else {
+        prev.labelConflictSince = null;
+      }
+    } else if (prev) {
+      prev.labelConflictSince = null;
+    }
+    return [{ ...d, label }];
+  }
+
+  const d0 = detections[0];
+  const d1 = detections[1];
+  const l = trackers && trackers.Left;
+  const r = trackers && trackers.Right;
+
+  if (
+    l &&
+    r &&
+    nowSec - l.lastSeenTime < 0.40 &&
+    nowSec - r.lastSeenTime < 0.40 &&
+    l.lastUv &&
+    r.lastUv
+  ) {
+    const costA =
+      uvDist(d0.uv, l.lastUv) +
+      uvDist(d1.uv, r.lastUv) +
+      (d0.rawLabel !== 'Left' ? 0.08 : 0.0) +
+      (d1.rawLabel !== 'Right' ? 0.08 : 0.0);
+    const costB =
+      uvDist(d0.uv, r.lastUv) +
+      uvDist(d1.uv, l.lastUv) +
+      (d0.rawLabel !== 'Right' ? 0.08 : 0.0) +
+      (d1.rawLabel !== 'Left' ? 0.08 : 0.0);
+    if (costA <= costB) {
+      return [
+        { ...d0, label: 'Left' },
+        { ...d1, label: 'Right' },
+      ];
+    }
+    return [
+      { ...d0, label: 'Right' },
+      { ...d1, label: 'Left' },
+    ];
+  }
+
+  const raw0 = d0.rawLabel === 'Left' ? 'Left' : 'Right';
+  const raw1 = d1.rawLabel === 'Left' ? 'Left' : 'Right';
+  if (raw0 === raw1) {
+    const x0 = d0.uv ? d0.uv[0] : 0.0;
+    const x1 = d1.uv ? d1.uv[0] : 1.0;
+    if (x0 <= x1) {
+      return [
+        { ...d0, label: 'Left' },
+        { ...d1, label: 'Right' },
+      ];
+    }
+    return [
+      { ...d0, label: 'Right' },
+      { ...d1, label: 'Left' },
+    ];
+  }
+
+  return [
+    { ...d0, label: raw0 },
+    { ...d1, label: raw1 },
+  ];
+}
+
+export function evaluateLocomotion(
+  hand,
+  smoothPos,
+  curUv,
+  curls,
+  pinchIndex,
+  pinchMiddle,
+  pinchRing,
+  locoConfig = {}
+) {
+  const {
+    enabled = true,
+    axis = 'xy',
+    sensitivity = 'med',
+    autoSprint = false,
+  } = locoConfig;
+
+  if (!enabled) {
+    hand.resetLocomotion();
+    return { active: false, joyX: 0.0, joyY: 0.0, joyTouch: false, joyClick: false };
+  }
+
+  if (!hand.locoActive) {
+    const nonFist =
+      (curls[3] + curls[4]) / 2.0 < 0.65 &&
+      !hand.gripClicked &&
+      !hand.triggerClicked;
+    const cleanPinch =
+      pinchMiddle >= 0.68 &&
+      pinchMiddle > pinchIndex + 0.08 &&
+      pinchMiddle > pinchRing + 0.08;
+
+    if (nonFist && cleanPinch) {
+      hand.locoOnFrames += 1;
+      if (hand.locoOnFrames >= 2) {
+        hand.locoActive = true;
+        hand.locoOnFrames = 0;
+        hand.locoOffFrames = 0;
+        hand.locoAnchorPos = [smoothPos[0], smoothPos[1], smoothPos[2]];
+        hand.locoAnchorUv = curUv ? [curUv[0], curUv[1]] : null;
+      }
+    } else {
+      hand.locoOnFrames = 0;
+    }
+
+    if (!hand.locoActive) {
+      hand.joyX = 0.0;
+      hand.joyY = 0.0;
+      hand.joyTouch = false;
+      hand.joyClick = false;
+      return { active: false, joyX: 0.0, joyY: 0.0, joyTouch: false, joyClick: false };
+    }
+  } else {
+    const wantRelease =
+      pinchMiddle <= 0.34 ||
+      (curls[3] >= 0.85 && curls[4] >= 0.85 && pinchMiddle < 0.50);
+    if (wantRelease) {
+      hand.locoOffFrames += 1;
+      if (hand.locoOffFrames >= 4) {
+        hand.resetLocomotion();
+        return { active: false, joyX: 0.0, joyY: 0.0, joyTouch: false, joyClick: false };
+      }
+    } else {
+      hand.locoOffFrames = 0;
+    }
+  }
+
+  if (!hand.locoAnchorPos) {
+    hand.locoAnchorPos = [smoothPos[0], smoothPos[1], smoothPos[2]];
+  }
+
+  const cfg = LOCO_SENSITIVITY[sensitivity] || LOCO_SENSITIVITY.med;
+  const span = Math.max(cfg.maxTravel - cfg.deadzone, 1e-4);
+
+  let tx = 0.0;
+  let ty = 0.0;
+
+  if (hand.label === 'Left') {
+    const dx = smoothPos[0] - hand.locoAnchorPos[0];
+    const dy =
+      axis === 'xz'
+        ? -(smoothPos[2] - hand.locoAnchorPos[2])
+        : smoothPos[1] - hand.locoAnchorPos[1];
+    const r = Math.hypot(dx, dy);
+    if (r > cfg.deadzone && r > 1e-6) {
+      const mag = clamp((r - cfg.deadzone) / span, 0.0, 1.0);
+      tx = (dx / r) * mag;
+      ty = (dy / r) * mag;
+    }
+  } else {
+    const dx = smoothPos[0] - hand.locoAnchorPos[0];
+    const ax = Math.abs(dx);
+    if (ax > cfg.deadzone) {
+      tx = Math.sign(dx) * clamp((ax - cfg.deadzone) / span, 0.0, 1.0);
+    }
+  }
+
+  hand.joyX += 0.45 * (tx - hand.joyX);
+  hand.joyY += 0.45 * (ty - hand.joyY);
+  if (tx === 0.0 && ty === 0.0 && Math.hypot(hand.joyX, hand.joyY) < 0.04) {
+    hand.joyX = 0.0;
+    hand.joyY = 0.0;
+  }
+
+  hand.joyTouch = true;
+  hand.joyClick = Boolean(hand.label === 'Left' && autoSprint && hand.joyY >= 0.88);
+
+  return {
+    active: true,
+    joyX: hand.joyX,
+    joyY: hand.joyY,
+    joyTouch: hand.joyTouch,
+    joyClick: hand.joyClick,
+  };
+}
+
+export function evaluateHandGestures(
+  hand,
+  curls,
+  pinchIndex,
+  pinchMiddle,
+  pinchRing,
+  pinchPinky,
+  palmFacing,
+  controlMode,
+  nowSec,
+  options = {}
+) {
+  const {
+    enabled = true,
+    locoUsingMiddle = false,
+    locoActive = false,
+  } = options;
+
+  if (!enabled || locoActive) {
+    hand.triggerClicked = false;
+    hand.trigOnFrames = 0;
+    hand.trigOffFrames = 0;
+    hand.gripClicked = false;
+    hand.gripOnFrames = 0;
+    hand.gripOffFrames = 0;
+    hand.btnAPressed = false;
+    hand.btnAOnFrames = 0;
+    hand.btnAOffFrames = 0;
+    hand.btnBPressed = false;
+    hand.btnBOnFrames = 0;
+    hand.btnBOffFrames = 0;
+    hand.btnSysPressed = false;
+    hand.sysPinchStart = null;
+    return { triggerVal: 0.0, gripVal: 0.0, palmConfident: true };
+  }
+
+  const gripMean = (curls[2] + curls[3] + curls[4]) / 3.0;
+  const gripMin = Math.min(curls[2], curls[3], curls[4]);
+  const gripRaw = 0.6 * gripMean + 0.4 * gripMin;
+  const gripVal = clamp((gripRaw - 0.42) / 0.46, 0.0, 1.0);
+
+  if (!hand.gripClicked) {
+    if (gripVal >= 0.74) {
+      hand.gripOnFrames += 1;
+      if (hand.gripOnFrames >= 2) {
+        hand.gripClicked = true;
+        hand.gripOnFrames = 0;
+        hand.gripOffFrames = 0;
+      }
+    } else {
+      hand.gripOnFrames = 0;
+    }
+  } else if (gripVal <= 0.42) {
+    hand.gripOffFrames += 1;
+    if (hand.gripOffFrames >= 3) {
+      hand.gripClicked = false;
+      hand.gripOnFrames = 0;
+      hand.gripOffFrames = 0;
+    }
+  } else {
+    hand.gripOffFrames = 0;
+  }
+
+  const pinchPull = clamp((pinchIndex - 0.30) / 0.55, 0.0, 1.0);
+  let triggerVal = 0.0;
+  if (controlMode === 'hands') {
+    const indexCurlPull = clamp((curls[1] - 0.48) / 0.42, 0.0, 1.0);
+    if (gripVal < 0.75 || hand.triggerClicked) {
+      triggerVal = Math.max(pinchPull, indexCurlPull);
+    }
+  } else {
+    const isIndexBest = pinchIndex >= Math.max(pinchMiddle, pinchRing, pinchPinky);
+    if ((isIndexBest || hand.triggerClicked) && (gripVal < 0.72 || hand.triggerClicked)) {
+      triggerVal = pinchPull;
+    }
+  }
+
+  if (!hand.triggerClicked) {
+    if (triggerVal >= 0.74) {
+      hand.trigOnFrames += 1;
+      if (hand.trigOnFrames >= 2) {
+        hand.triggerClicked = true;
+        hand.trigOnFrames = 0;
+        hand.trigOffFrames = 0;
+      }
+    } else {
+      hand.trigOnFrames = 0;
+    }
+  } else if (triggerVal <= 0.44) {
+    hand.trigOffFrames += 1;
+    if (hand.trigOffFrames >= 3) {
+      hand.triggerClicked = false;
+      hand.trigOnFrames = 0;
+      hand.trigOffFrames = 0;
+    }
+  } else {
+    hand.trigOffFrames = 0;
+  }
+
+  if (controlMode === 'hands') {
+    hand.btnAPressed = false;
+    hand.btnAOnFrames = 0;
+    hand.btnAOffFrames = 0;
+    hand.btnBPressed = false;
+    hand.btnBOnFrames = 0;
+    hand.btnBOffFrames = 0;
+
+    if (palmFacing >= 0.35 && pinchPinky >= 0.82 && curls[1] < 0.38 && curls[2] < 0.38) {
+      if (hand.sysPinchStart === null) {
+        hand.sysPinchStart = nowSec;
+      } else if (nowSec - hand.sysPinchStart >= 0.65) {
+        hand.btnSysPressed = true;
+      }
+    } else {
+      hand.sysPinchStart = null;
+      hand.btnSysPressed = false;
+    }
+
+    return { triggerVal, gripVal, palmConfident: true };
+  }
+
+  const palmConfident = palmFacing >= 0.15;
+  const canPressButtons = palmFacing >= 0.30 && gripVal < 0.40 && !hand.triggerClicked;
+
+  if (locoUsingMiddle) {
+    hand.btnBPressed = false;
+    hand.btnBOnFrames = 0;
+    hand.btnBOffFrames = 0;
+  } else if (!hand.btnBPressed) {
+    if (
+      canPressButtons &&
+      pinchMiddle >= 0.76 &&
+      pinchMiddle > pinchIndex + 0.14 &&
+      pinchMiddle > pinchRing + 0.14
+    ) {
+      hand.btnBOnFrames += 1;
+      if (hand.btnBOnFrames >= 3) {
+        hand.btnBPressed = true;
+        hand.btnBOnFrames = 0;
+        hand.btnBOffFrames = 0;
+      }
+    } else {
+      hand.btnBOnFrames = 0;
+    }
+  } else if (pinchMiddle <= 0.44) {
+    hand.btnBOffFrames += 1;
+    if (hand.btnBOffFrames >= 3) {
+      hand.btnBPressed = false;
+      hand.btnBOnFrames = 0;
+      hand.btnBOffFrames = 0;
+    }
+  } else {
+    hand.btnBOffFrames = 0;
+  }
+
+  if (!hand.btnAPressed) {
+    if (
+      canPressButtons &&
+      pinchRing >= 0.76 &&
+      pinchRing > pinchMiddle + 0.14 &&
+      pinchRing > pinchPinky + 0.14
+    ) {
+      hand.btnAOnFrames += 1;
+      if (hand.btnAOnFrames >= 3) {
+        hand.btnAPressed = true;
+        hand.btnAOnFrames = 0;
+        hand.btnAOffFrames = 0;
+      }
+    } else {
+      hand.btnAOnFrames = 0;
+    }
+  } else if (pinchRing <= 0.44) {
+    hand.btnAOffFrames += 1;
+    if (hand.btnAOffFrames >= 3) {
+      hand.btnAPressed = false;
+      hand.btnAOnFrames = 0;
+      hand.btnAOffFrames = 0;
+    }
+  } else {
+    hand.btnAOffFrames = 0;
+  }
+
+  if (canPressButtons && pinchPinky >= 0.80 && pinchPinky > pinchRing + 0.14) {
+    if (hand.sysPinchStart === null) {
+      hand.sysPinchStart = nowSec;
+    } else if (nowSec - hand.sysPinchStart >= 0.60) {
+      hand.btnSysPressed = true;
+    }
+  } else {
+    hand.sysPinchStart = null;
+    hand.btnSysPressed = false;
+  }
+
+  return { triggerVal, gripVal, palmConfident };
+}

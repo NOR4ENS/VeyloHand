@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.log
+*.tmp
+*.pfx
+*.p12
+*.pem
+*.key
+.env
+.env.*
+electron-builder.env
+settings.json
+Thumbs.db
+.DS_Store
