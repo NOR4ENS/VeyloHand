@@ -24,37 +24,122 @@
     [13, 17, 18, 19, 20],
     [0, 17],
   ];
-  function pose(t) {
-    const points = [
-      [2, 192, 0],
-      [-76, 135, 15],
-      [-122, 88, 32],
-      [-167, 42, 42],
-      [-198, -5, 49],
-    ];
-    const fingers = [
-      [-73, -19, 6, -0.26, 86, 56, 45],
-      [-20, -35, 0, -0.02, 98, 65, 49],
-      [34, -26, -5, 0.19, 90, 58, 46],
-      [84, 1, 3, 0.47, 68, 42, 39],
-    ];
-    for (const [i, [px, py, pz, spread, ...lengths]] of fingers.entries()) {
-      let p = [px, py, pz];
-      points.push(p);
-      const a = spread + 0.038 * sin(t * 1.4 + i * 0.84);
-      for (const [j, length] of lengths.entries()) {
-        const curl = (0.17 + 0.14 * sin(t * 1.8 + i * 0.73)) * (j + 1) - 0.16;
-        p = [
-          p[0] + length * sin(a) * cos(curl),
-          p[1] - length * cos(a) * cos(curl),
-          p[2] + length * sin(curl),
-        ];
-        points.push(p);
-      }
+  const demo = canvas.parentElement;
+  const reset = document.getElementById('reset-pose');
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  let drag = null,
+    hover = 0,
+    focus = 0,
+    nodes = [],
+    pointer = null;
+  const settings = [
+    // Base, natural spread and lengths of the three moving segments.
+    [[-76, 135, 15], -0.78, [68, 65, 57]],
+    [[-73, -19, 6], -0.26, [86, 56, 45]],
+    [[-20, -35, 0], -0.02, [98, 65, 49]],
+    [[34, -26, -5], 0.19, [90, 58, 46]],
+    [[84, 1, 3], 0.47, [68, 42, 39]],
+  ];
+  const fingers = settings.map(([base, spread, lengths], i) => ({
+    base,
+    spread,
+    lengths,
+    thumb: !i,
+    angles: null,
+    handles: [],
+  }));
+  function idle(i, t) {
+    if (!i) return [0.23 + 0.08 * sin(t), 0, -0.78, 0];
+    const bend = 0.17 + 0.14 * sin(t * 1.8 + (i - 1) * 0.73);
+    return [bend - 0.16, bend, fingers[i].spread + 0.038 * sin(t * 1.4 + (i - 1) * 0.84), 0];
+  }
+  // Rotate the flexion plane around the extended finger. Each bone keeps its length.
+  function chain(finger, [knuckle, curl, spread, twist], count = 3) {
+    const points = [finger.base];
+    for (let j = 0; j < count; j++) {
+      const [px, py, pz] = points[j];
+      const a = spread + (finger.thumb && j === 2 ? 0.19 : 0);
+      const bend = knuckle + curl * [0, 1, 1.67][j];
+      const length = finger.lengths[j];
+      const forward = length * cos(bend),
+        side = length * sin(bend) * sin(twist);
+      points.push([
+        px + forward * sin(a) + side * cos(a),
+        py - forward * cos(a) + side * sin(a),
+        pz + length * sin(bend) * cos(twist),
+      ]);
     }
-    for (let i = 2; i <= 4; i++) points[i][2] += (i - 1) * 6 * sin(t);
     return points;
   }
+  // Fit the grabbed joint to the current perspective projection. A damped two-row
+  // Jacobian keeps the solution continuous even when a finger points at the viewer.
+  function bendTo(finger, joint, target, project) {
+    const angles = finger.angles;
+    const side = finger.thumb ? 1.2 : 0.63;
+    const limits = [
+      [-0.28, 1.7],
+      [0, finger.thumb ? 1.25 : 1.87],
+      [finger.spread - side, finger.spread + side],
+      [-0.95, 0.95],
+    ];
+    const position = () => project(chain(finger, angles, joint)[joint]);
+    const weights = [1, joint === 1 ? 0 : 1.35, 0.46, 0.65];
+    let bestError = Infinity,
+      best;
+    for (let pass = 0; pass <= 24; pass++) {
+      // A straight bone can also point away from the viewer. Try a palmward
+      // starting pose if that branch stalls, keeping the closest reachable pose.
+      if (pass === 12) {
+        if (bestError < 2.25) break;
+        angles[0] = joint === 1 ? 1.1 : 0.72;
+        angles[1] = joint === 1 ? best[1] : 0.86;
+        angles[2] = finger.spread;
+        angles[3] = 0;
+      }
+      const [u, v] = position(),
+        dx = target[0] - u,
+        dy = target[1] - v;
+      const error = dx * dx + dy * dy;
+      if (error < bestError) {
+        bestError = error;
+        best = angles.slice();
+      }
+      if (error < 0.16) break;
+      let xx = 64,
+        xy = 0,
+        yy = 64;
+      const columns = angles.map((angle, k) => {
+        angles[k] = angle + 0.001;
+        const [a, b] = position();
+        angles[k] = angle;
+        const du = (a - u) * 1000,
+          dv = (b - v) * 1000;
+        const direction = dx * du + dy * dv;
+        const [lo, hi] = limits[k];
+        const w = (angle <= lo && direction < 0) || (angle >= hi && direction > 0) ? 0 : weights[k];
+        xx += w * du * du;
+        xy += w * du * dv;
+        yy += w * dv * dv;
+        return [du * w, dv * w];
+      });
+      const det = xx * yy - xy * xy;
+      const du = (yy * dx - xy * dy) / det,
+        dv = (xx * dy - xy * dx) / det;
+      const step = columns.map(([a, b]) => a * du + b * dv);
+      const rate = 0.22 / Math.max(0.22, ...step.map(Math.abs));
+      for (let k = 0; k < 4; k++) angles[k] = clamp(angles[k] + rate * step[k], ...limits[k]);
+    }
+    finger.angles = best;
+  }
+  function pose(t, project) {
+    const hand = [[2, 192, 0]];
+    for (const [i, finger] of fingers.entries()) {
+      if (drag?.moved && drag.finger === finger) bendTo(finger, drag.joint, drag.target, project);
+      hand.push(...chain(finger, finger.angles || idle(i, t)));
+    }
+    return hand;
+  }
+
   function stroke(points, color, width = 1, close = false) {
     c.beginPath();
     c.moveTo(...points[0]);
@@ -122,8 +207,19 @@
         );
         for (let k = 1; k < 4; k++) circle(a, b - dy * (k * 9 + 26), 1, '#7fffe06b', true);
       }
-    const hand = pose(t),
-      nodes = hand.map(project);
+    const hand = pose(t, project);
+    nodes = hand.map(project);
+    hover = pointer ? hit(pointer) : 0;
+    demo.classList.toggle('over-joint', Boolean(hover));
+    const scalePx = canvas.clientWidth / 600;
+    for (const [i, finger] of fingers.entries()) {
+      for (const [j, handle] of finger.handles.entries()) {
+        const [u, v] = nodes[i * 4 + j + 1];
+        handle.style.transform =
+          'translate(' + u * scalePx + 'px,' + v * scalePx + 'px) translate(-50%,-50%)';
+      }
+    }
+
     // Draw the translucent sections of a tapered hand and their longitudinal seams.
     c.globalCompositeOperation = 'lighter';
     function skin(path, segments) {
@@ -133,12 +229,23 @@
           end = path[i];
         const steps = Math.max(1, Math.ceil(Math.hypot(end[0] - start[0], end[1] - start[1]) / 5));
         for (let s = 0; s < steps; s++) {
-          const [cx, cy, cz, rx, rz, tilt, alpha = 1] = start.map((v, j) => mix(v, end[j], s / steps));
+          const [cx, cy, cz, rx, rz, tilt, alpha = 1, bend = 0, twist = 0] = start.map((v, j) =>
+            mix(v, end[j], s / steps),
+          );
           const ring = [];
           for (let j = 0; j < segments; j++) {
-            const angle = (j * tau) / segments,
-              u = rx * cos(angle);
-            const p = project([cx + u * cos(tilt), cy + u * sin(tilt), cz + rz * sin(angle)]);
+            const angle = (j * tau) / segments;
+            const u = rx * cos(angle),
+              v = rz * sin(angle);
+            // Rotate each cross section with the local bone, including end-on views.
+            const across = u * cos(twist) + v * cos(bend) * sin(twist);
+            const along = -v * sin(bend);
+            const p = project([
+              cx + across * cos(tilt) + along * sin(tilt),
+              cy + across * sin(tilt) - along * cos(tilt),
+              cz - u * sin(twist) + v * cos(bend) * cos(twist),
+            ]);
+
             ring.push(p);
             rails[j].push(p);
             if (j % 2 === 0) {
@@ -169,7 +276,7 @@
     for (let i = 0; i < 5; i++) {
       const base = 1 + i * 4;
       const [p, q, r, h] = hand.slice(base, base + 4);
-      const tilt = Math.atan2(q[0] - p[0], p[1] - q[1]);
+      const [knuckle, curl, tilt, twist] = fingers[i].angles || idle(i, t);
       const radius = [24, 21, 21.5, 20, 17][i];
       const part = (a, b, f, size) => [
         ...a.map((v, j) => mix(v, b[j], f)),
@@ -177,6 +284,8 @@
         radius * 0.91 * size,
         tilt,
         1,
+        knuckle + curl * (a === p ? 0 : a === q ? 1 : 1.67),
+        twist,
       ];
       skin(
         [
@@ -214,6 +323,12 @@
       if (tip) circle(a, b, 14 + 2 * sin(t * 2 + i), '#63ffe15c');
     }
     c.globalCompositeOperation = 'source-over';
+    const selected = drag?.index || focus || hover;
+    if (selected) {
+      const [u, v] = nodes[selected];
+      circle(u, v, drag ? 19 : 16, '#082e2bb0', false, 4);
+      circle(u, v, drag ? 19 : 16, drag ? '#ffffff' : '#66ffec', false, 1.8);
+    }
   }
   function frame(now) {
     if (now - previous >= 32) {
@@ -228,6 +343,14 @@
   function sync() {
     cancelAnimationFrame(request);
     const ru = document.documentElement.lang === 'ru';
+    const names = ru
+      ? ['Большой', 'Указательный', 'Средний', 'Безымянный', 'Мизинец']
+      : ['Thumb', 'Index', 'Middle', 'Ring', 'Little'];
+    fingers.forEach((finger, i) =>
+      finger.handles[3].setAttribute('aria-label', (ru ? 'Сгиб пальца · ' : 'Finger bend · ') + names[i]),
+    );
+    reset.title = ru ? 'Сбросить позу' : 'Reset pose';
+    reset.setAttribute('aria-label', reset.title);
     button.title = paused
       ? ru
         ? 'Включить анимацию'
@@ -239,13 +362,163 @@
     button.querySelector('path').setAttribute('d', paused ? 'M6 4v16l13-8z' : 'M8 5v14m8-14v14');
     if (!paused && visible && !document.hidden) request = requestAnimationFrame(frame);
   }
-  canvas.onpointermove = (e) => {
-    aimX = e.offsetX / canvas.clientWidth - 0.5;
-    aimY = e.offsetY / canvas.clientHeight - 0.5;
-  };
-  canvas.onpointerleave = () => {
+  function hit([u, v], touch = false) {
+    let closest = 0,
+      distance = ((touch ? 22 : 16) * 600) / canvas.clientWidth;
+    for (let i = 1; i < nodes.length; i++) {
+      const d = Math.hypot(nodes[i][0] - u, nodes[i][1] - v);
+      if (d <= distance) {
+        closest = i;
+        distance = d;
+      }
+    }
+    return closest;
+  }
+  function locate(e) {
+    const box = canvas.getBoundingClientRect();
+    return [((e.clientX - box.left) * 600) / box.width, ((e.clientY - box.top) * 600) / box.height];
+  }
+  function redraw() {
+    cancelAnimationFrame(request);
+    request = requestAnimationFrame(() => {
+      render(time);
+      sync();
+    });
+  }
+  function changePose() {
+    reset.hidden = !fingers.some((f) => f.angles);
+    for (const f of fingers) {
+      const [base, curl] = f.angles || [0, 0];
+      f.handles[3].setAttribute('aria-valuenow', Math.round(clamp((base + curl) / 2.8, 0, 1) * 100));
+    }
+  }
+  function finish(cancel = false) {
+    if (!drag) return;
+    const { id, finger, before, moved } = drag;
+    drag = null;
+    if (cancel || !moved) finger.angles = before;
+    if (demo.hasPointerCapture(id)) demo.releasePointerCapture(id);
+    demo.classList.remove('dragging');
+    changePose();
+    redraw();
+  }
+  function clearPose() {
+    finish(true);
+    for (const finger of fingers) finger.angles = null;
+    changePose();
+    redraw();
+  }
+  reset.onclick = clearPose;
+  demo.addEventListener('pointerdown', (e) => {
+    if (drag || e.button !== 0 || !e.isPrimary || e.target.closest('button')) return;
+    const start = locate(e),
+      index = hit(start, e.pointerType === 'touch');
+    if (!index) return;
+    e.preventDefault();
+    const i = Math.floor((index - 1) / 4),
+      finger = fingers[i];
+    const joint = (index - 1) % 4;
+    // A palm knuckle is anchored, so it controls the first moving joint like a lever.
+    const origin = nodes[joint ? index : index + 1];
+    drag = {
+      id: e.pointerId,
+      finger,
+      index,
+      joint: joint || 1,
+      start,
+      origin,
+      before: finger.angles,
+      moved: false,
+    };
+    finger.angles = finger.angles?.slice() || idle(i, time);
+    demo.setPointerCapture(e.pointerId);
+    demo.classList.add('dragging');
+    if (paused) redraw();
+  });
+  function move(e) {
+    if (!e.isPrimary || (drag && e.pointerId !== drag.id)) return;
+    pointer = locate(e);
+    aimX = clamp(pointer[0] / 600 - 0.5, -0.5, 0.5);
+    aimY = clamp(pointer[1] / 600 - 0.5, -0.5, 0.5);
+    if (drag) {
+      const dx = pointer[0] - drag.start[0],
+        dy = pointer[1] - drag.start[1];
+      if (Math.hypot(dx, dy) > 2) drag.moved = true;
+      drag.target = [drag.origin[0] + dx, drag.origin[1] + dy];
+    }
+    if (paused && (drag || hit(pointer) !== hover)) redraw();
+  }
+  demo.addEventListener('pointermove', move);
+  demo.addEventListener('pointerleave', () => {
+    if (drag) return;
+    pointer = null;
     aimX = aimY = 0;
-  };
+    if (paused) redraw();
+  });
+  demo.addEventListener('pointerup', (e) => {
+    if (drag?.id !== e.pointerId) return;
+    move(e);
+    if (drag.moved) render(time);
+    if (e.pointerType === 'touch') {
+      pointer = null;
+      aimX = aimY = 0;
+    }
+    finish();
+  });
+  for (const event of ['pointercancel', 'lostpointercapture']) {
+    demo.addEventListener(event, (e) => {
+      if (drag?.id === e.pointerId) finish(true);
+    });
+  }
+  window.addEventListener('blur', () => finish(true));
+  document.addEventListener('keydown', (e) => {
+    if (drag && e.key === 'Escape') finish(true);
+  });
+
+  // Only the hit areas block touch scrolling. Each fingertip also acts as a keyboard slider.
+  for (const [i, finger] of fingers.entries()) {
+    for (let j = 0; j < 4; j++) {
+      const handle = document.createElement('span');
+      handle.className = 'joint';
+      demo.append(handle);
+      finger.handles.push(handle);
+      if (j !== 3) continue;
+      handle.tabIndex = 0;
+      handle.setAttribute('role', 'slider');
+      handle.setAttribute('aria-valuemin', '0');
+      handle.setAttribute('aria-valuemax', '100');
+      handle.onfocus = () => {
+        focus = 4 * i + 4;
+        redraw();
+      };
+      handle.onblur = () => {
+        focus = 0;
+        redraw();
+      };
+      handle.onkeydown = (e) => {
+        if (drag) return;
+        const value = Number(handle.getAttribute('aria-valuenow'));
+        const next = {
+          ArrowRight: value + 10,
+          ArrowUp: value + 10,
+          ArrowLeft: value - 10,
+          ArrowDown: value - 10,
+          Home: 0,
+          End: 100,
+        }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        const fraction = clamp(next, 0, 100) / 100;
+        finger.angles = finger.thumb
+          ? [1.55 * fraction, 1.25 * fraction, finger.spread + 0.5 * fraction, 0.55 * fraction]
+          : [1.12 * fraction, 1.68 * fraction, finger.spread * (1 - fraction), 0];
+        changePose();
+        redraw();
+      };
+    }
+  }
+  changePose();
+
   button.hidden = false;
   button.onclick = () => {
     paused = !paused;

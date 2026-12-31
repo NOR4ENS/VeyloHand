@@ -366,6 +366,36 @@ canvas {
   height: 100%;
   touch-action: pan-y;
 }
+.demo {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.joint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  touch-action: none;
+  pointer-events: none;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (any-pointer: coarse) {
+  .joint {
+    pointer-events: auto;
+    width: 44px;
+    height: 44px;
+  }
+}
+.demo.over-joint { cursor: grab; }
+.demo.dragging { cursor: grabbing; }
+#reset-pose {
+  margin-left: auto;
+  margin-right: 8px;
+}
+#reset-pose svg { stroke-width: 2; }
+.demo figcaption { z-index: 1; }
 .demo figcaption {
   position: absolute;
   left: 5%;
