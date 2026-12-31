@@ -10,9 +10,25 @@ const center = { centerCamX: 0.1, centerCamY: -0.05, cameraTiltDeg: 30, refDistM
 const lens = { xyGain: 1, zGain: 1 };
 const pose = { camX: 0.1, camY: -0.05, distM: 0.55 };
 assert.deepEqual(projection.cameraToVr(pose, center, lens, true), [0, -0.18, -0.42]);
-const tilted = projection.cameraToVr({ ...pose, distM: 0.75 }, center, lens, true);
-assert.ok(Math.abs(tilted[1] + 0.08) < 1e-9);
-assert.ok(Math.abs(tilted[2] + 0.42 - 0.2 * Math.cos(Math.PI / 6)) < 1e-9);
+// Tilting the desk camera corrects the palm orientation, never the reach vector.
+for (const profile of Object.values(math.LENS_PRESETS)) {
+  for (const attach of [false, true]) {
+    for (let cameraTiltDeg = -60; cameraTiltDeg <= 60; cameraTiltDeg += 5) {
+      const settings = { ...center, cameraTiltDeg };
+      const pivot = projection.cameraToVr(pose, settings, profile, attach);
+      for (const delta of [-0.20, -0.10, 0.10, 0.20]) {
+        const reach = projection.cameraToVr({ ...pose, distM: pose.distM + delta }, settings, profile, attach);
+        assert.equal(reach[0], pivot[0]);
+        assert.equal(reach[1], pivot[1], 'Tilt must not move the hand vertically during reach');
+        assert.ok(Math.abs(reach[2] - pivot[2] - delta * profile.zGain) < 1e-9);
+        const lift = projection.cameraToVr({ ...pose, camY: pose.camY + delta }, settings, profile, attach);
+        assert.equal(lift[2], pivot[2]);
+        assert.ok(Math.abs(lift[1] - pivot[1] - delta * profile.xyGain) < 1e-9);
+      }
+    }
+  }
+}
+console.log('TEST_REACH_INDEPENDENT_OF_TILT_OK');
 const mounted = projection.cameraToVr(pose, { ...center, cameraOnHmd: true }, lens, false);
 assert.deepEqual(mounted, [0, 1.15, -0.55]);
 const samples = [1, 1, 9, 1, 3].map((distM, i) => ({ ...pose, time: 1 + i / 60, distM }));

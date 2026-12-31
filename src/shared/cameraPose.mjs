@@ -1,13 +1,14 @@
-import { clamp, rotateVecX } from './handMath.mjs';
+import { clamp } from './handMath.mjs';
 
-// Camera axes are transformed about the calibrated center, before applying lens gains.
+// Only compute6DofPose corrects palm orientation for desk tilt. Rotating the
+// position too would mix reach with height and change the effective gains.
 export function cameraToVr(pose, settings, lens, attachToHmd) {
   const baseY = attachToHmd ? -0.18 : 1.15;
-  const offset = [pose.camX - settings.centerCamX, pose.camY - settings.centerCamY,
-    pose.distM - settings.refDistM];
-  const [x, y, z] = settings.cameraOnHmd ? offset : rotateVecX(offset, -settings.cameraTiltDeg);
-  return [x * lens.xyGain, baseY + y * lens.xyGain,
-    clamp(settings.cameraOnHmd ? -pose.distM * lens.zGain : -0.42 + z * lens.zGain, -1.05, -0.10)];
+  const x = (pose.camX - settings.centerCamX) * lens.xyGain;
+  const y = (pose.camY - settings.centerCamY) * lens.xyGain;
+  const z = settings.cameraOnHmd ? -pose.distM * lens.zGain
+    : -0.42 + (pose.distM - settings.refDistM) * lens.zGain;
+  return [x, baseY + y, clamp(z, -1.05, -0.10)];
 }
 
 // Use a short median for calibration only. It never delays the live pose.
