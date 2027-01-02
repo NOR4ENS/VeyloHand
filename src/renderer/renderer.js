@@ -4,6 +4,7 @@ import { palette, paint, iconUrl } from './palette.mjs';
 import { initColorEditor } from './colorEditor.mjs';
 import { initPanels } from './panels.mjs';
 import { drawPoseView } from './poseView.mjs';
+import { initPlayground } from './playground.mjs';
 import { initReplay } from './replay.mjs';
 import { CenterCapture } from '../shared/calibration.mjs';
 import { calibratedCenter, defaultCenter, trackingSpace, validPalmSpan } from '../shared/cameraPose.mjs';
@@ -274,6 +275,7 @@ let videoEl = null;
 const detectCanvas = new OffscreenCanvas(640, 360);
 const detectCtx = detectCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
 const previewCtx = els.previewCanvas.getContext('2d', { alpha: false });
+const playground = initPlayground({ document, canvas: els.previewCanvas, write, redraw: redrawScene });
 
 let lastVideoTime = -1;
 let lastDetectTsMs = 0;
@@ -582,6 +584,7 @@ function advanceCapture(time) {
 }
 
 function resetAllTrackedPose() {
+  playground.release();
   currentSeenLabels.clear();
   if (capture || centerMessage) setCapture(null);
   updateReadouts();
@@ -773,11 +776,31 @@ function setCameraBusy(busy) {
   els.btnRefreshCameras.disabled = busy;
 }
 
+function syncScene() {
+  playground.sync(settings.previewEnabled && settings.previewMode === 'pose', isRunning && settings.gesturesEnabled);
+}
+
+// Mouse interaction remains available when no camera is running. Never send
+// tracking frames or change the reference space in response to a view change.
+function redrawScene(loco = getEffectiveLocoState()) {
+  if (!settings.previewEnabled || settings.previewMode !== 'pose') return;
+  const canvas = els.previewCanvas;
+  if (canvas.width !== 1280 || canvas.height !== 720) {
+    canvas.width = 1280;
+    canvas.height = 720;
+  }
+  drawPoseView(previewCtx, [...currentSeenLabels].map(label => trackers[label]),
+    settings.controlMode, referenceFrame().attachToHmd, currentColors, t, playground.view, playground.cubes);
+  if (isRunning) drawStickHud(previewCtx, loco, canvas.height);
+}
+
 function refreshPreview() {
   previewCtx.clearRect(0, 0, els.previewCanvas.width, els.previewCanvas.height);
   els.previewCanvas.classList.toggle('hidden', !settings.previewEnabled);
   lastPreviewMs = -Infinity;
   if (isRunning) setOverlay(settings.previewEnabled ? '' : 'previewOff');
+  syncScene();
+  redrawScene();
 }
 
 function setPreviewMode(mode) {
@@ -877,7 +900,7 @@ function stopTracking(key = 'stopped', values) {
   if (!detector) updateDetectorBadge();
   stopMediaStream();
   clearHands();
-  previewCtx.clearRect(0, 0, els.previewCanvas.width, els.previewCanvas.height);
+  refreshPreview();
   write(els.pillFps, 'idleFps');
   syncUiFromSettings();
   setOverlay(key, values);
@@ -906,6 +929,7 @@ function scheduleNextFrame() {
 }
 
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) playground.release();
   cancelFrame();
   scheduleNextFrame();
 });
@@ -940,7 +964,8 @@ function drawStickHud(ctx, effLoco, h) {
 
     ctx.font = 'bold 11px Segoe UI, sans-serif';
     ctx.fillStyle = '#e6edf3';
-    ctx.fillText(label, cx - 4, y - r - 6);
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, y - r - 6);
   }
   ctx.restore();
 }
@@ -1009,7 +1034,7 @@ function drawHandOverlay(ctx, imgPts, hand, curls, palmConfident, w, h, view = s
     ctx.restore();
   }
 
-  const tags = [t(hand.label.toLowerCase())];
+  const tags = [];
   if (!palmConfident) tags.push(t('side'));
   if (hand.locoActive) tags.push(t(hand.label === 'Left' ? 'walk' : 'turn'));
   if (hand.joyClick) tags.push(t('run'));
@@ -1022,18 +1047,19 @@ function drawHandOverlay(ctx, imgPts, hand, curls, palmConfident, w, h, view = s
   const label = tags.join(' · ');
   ctx.font = '600 16px Segoe UI, sans-serif';
   ctx.fillStyle = 'rgba(4,12,24,0.84)';
-  // Keep the side label centered above the five curl bars, even for a single letter.
-  const textWidth = ctx.measureText(label).width;
+  const textWidth = label ? ctx.measureText(label).width : 0;
   const barWidth = 7, barPitch = 10;
   const barsWidth = (curls.length - 1) * barPitch + barWidth;
   const width = Math.max(textWidth, barsWidth);
   const lblX = clamp(Math.round(imgPts[0][0] * w) - width / 2, 10, Math.max(10, w - width - 10));
   const lblY = clamp(Math.round(imgPts[0][1] * h) + 30, 24, Math.max(24, h - 39));
-  ctx.fillRect(lblX - 6, lblY - 17, width + 12, 24);
-  ctx.fillStyle = color;
-  ctx.fillText(label, lblX + (width - textWidth) / 2, lblY);
+  if (label) {
+    ctx.fillRect(lblX - 6, lblY - 17, width + 12, 24);
+    ctx.fillStyle = color;
+    ctx.fillText(label, lblX + (width - textWidth) / 2, lblY);
+  }
 
-  const barY0 = Math.min(h - 28, lblY + 11);
+  const barY0 = Math.min(h - 28, lblY + (label ? 11 : -17));
   curls.forEach((curlV, fi) => {
     const bx = lblX + (width - barsWidth) / 2 + fi * barPitch;
     ctx.fillStyle = '#374151';
@@ -1227,10 +1253,10 @@ async function detectFrame(id) {
     }
     prevGamepadActive[label] = pad;
   }
-  if (showPreview && poseView) {
-    drawPoseView(previewCtx, [...seenLabels].map(label => trackers[label]), settings.controlMode, attachToHmd, currentColors, t);
-  }
-  if (showPreview) drawStickHud(previewCtx, effLoco, pH);
+  // Process grip edges on every tracked frame, including those between preview paints.
+  if (!document.hidden) playground.update(hands, attachToHmd);
+  if (showPreview && poseView) redrawScene(effLoco);
+  else if (showPreview) drawStickHud(previewCtx, effLoco, pH);
   if (capture && nowSec >= capture.start) advanceCapture(nowSec);
 }
 
@@ -1357,6 +1383,7 @@ function bindEvents() {
   els.languageSelect.addEventListener('change', () => {
     settings.locale = els.languageSelect.value;
     applyAppearance();
+    redrawScene();
     saveSettings();
   });
   els.themeSelect.addEventListener('change', () => {
@@ -1508,6 +1535,7 @@ function bindEvents() {
   if (els.chkGesturesEnabled) {
     els.chkGesturesEnabled.addEventListener('change', () => {
       settings.gesturesEnabled = els.chkGesturesEnabled.checked;
+      syncScene();
       if (!settings.gesturesEnabled) {
         for (const h of Object.values(trackers)) {
           h.triggerClicked = false;
@@ -1758,6 +1786,7 @@ async function bootstrap() {
   });
   applyAppearance();
   applyPresetToTrackers(false);
+  refreshPreview();
   syncUiFromSettings();
   bindEvents();
 

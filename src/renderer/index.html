@@ -84,11 +84,26 @@
       </header>
       <div class="replay-views">
         <section>
-          <h3 data-i18n="replaySource">Original frame</h3>
+          <div class="clip-title">
+            <h3 data-i18n="replaySource">Original frame</h3>
+            <div class="hand-readouts">
+              <span id="clipLeftHand" class="hand-readout" data-i18n="leftHand">Left hand</span>
+              <span id="clipRightHand" class="hand-readout" data-i18n="rightHand">Right hand</span>
+            </div>
+          </div>
           <canvas id="replayCamera" width="640" height="360" data-i18n-title="replaySource" aria-label="Original frame"></canvas>
         </section>
         <section>
-          <h3 data-i18n="poseView">VR view</h3>
+          <div class="clip-title">
+            <h3 data-i18n="poseView">VR view</h3>
+            <select id="clipView" aria-label="Viewing angle" data-i18n-title="viewAngle">
+              <option value="back" data-i18n="viewBack">Back</option>
+              <option value="front" data-i18n="viewFront">Front</option>
+              <option value="left" data-i18n="viewLeft">Left side</option>
+              <option value="right" data-i18n="viewRight">Right side</option>
+              <option value="top" data-i18n="viewTop">Top</option>
+            </select>
+          </div>
           <canvas id="replayPose" width="1280" height="720" data-i18n-title="poseView" aria-label="VR view"></canvas>
         </section>
       </div>
@@ -113,14 +128,14 @@
           </label>
           <label class="toggle-row" data-i18n-title="swap">
             <input id="clipSwap" type="checkbox" aria-label="Swap hands" data-i18n-title="swap" />
-            <span data-i18n="clipSwap">L ↔ R</span>
+            <span data-i18n="swap">Swap hands</span>
           </label>
         </div>
         <div>
-          <label><span data-i18n="left">L</span>
+          <label><span data-i18n="left">Left</span>
             <select id="clipRollLeft" aria-label="Left palm roll" data-i18n-title="rollLeft"></select>
           </label>
-          <label><span data-i18n="right">R</span>
+          <label><span data-i18n="right">Right</span>
             <select id="clipRollRight" aria-label="Right palm roll" data-i18n-title="rollRight"></select>
           </label>
         </div>
@@ -178,6 +193,22 @@
           </div>
         </div>
 
+        <div class="scene-tools" id="sceneTools" hidden>
+          <label>
+            <span data-i18n="viewAngle">Viewing angle</span>
+            <select id="sceneView" aria-label="Viewing angle" data-i18n-title="viewAngle">
+              <option value="back" data-i18n="viewBack">Back</option>
+              <option value="front" data-i18n="viewFront">Front</option>
+              <option value="left" data-i18n="viewLeft">Left side</option>
+              <option value="right" data-i18n="viewRight">Right side</option>
+              <option value="top" data-i18n="viewTop">Top</option>
+              <option value="orbit" data-i18n="viewOrbit" disabled hidden>Custom</option>
+            </select>
+          </label>
+          <button type="button" id="addCube" class="btn btn-accent" data-i18n="addCube" data-i18n-title="cubeHelp">+ Cube</button>
+          <button type="button" id="clearCubes" class="btn btn-secondary" data-i18n="clearCubes" disabled>Clear</button>
+          <span class="hint-text" id="sceneHint" data-i18n="orbitHelp">Drag the background to rotate the view.</span>
+        </div>
         <div class="center-bar">
           <div class="center-state">
             <span id="calibrationStatus" role="status" class="calib-info" data-i18n="center">Center</span>
@@ -261,7 +292,7 @@
             </div>
 
             <div class="camera-actions" id="deskHeadingOptions">
-              <button type="button" class="btn btn-secondary" id="btnAlignDesk" data-i18n="alignDesk" aria-describedby="headingHint" disabled>Set forward from headset</button>
+              <button type="button" class="btn btn-secondary" id="btnAlignDesk" data-i18n="alignDesk" aria-describedby="headingHint" disabled>Align to headset</button>
               <button type="button" class="btn btn-secondary" id="btnResetHeading" data-i18n="resetHeading" disabled>Reset direction</button>
               <p class="hint-text" role="status" id="headingHint"></p>
             </div>
@@ -328,7 +359,7 @@
                 <input id="chkFlipPalm" type="checkbox" />
               </label>
               <label class="toggle-row">
-                <span data-i18n="swap">Swap hands (L ↔ R)</span>
+                <span data-i18n="swap">Swap hands</span>
                 <input id="chkSwapHands" type="checkbox" />
               </label>
               <label class="toggle-row">

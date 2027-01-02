@@ -71,13 +71,22 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
   const play = el('replayPlay'), seek = el('replaySeek'), speed = el('replaySpeed');
   const back = el('replayBack'), forward = el('replayForward');
   const center = el('replayCenter'), status = el('replayStatus'), clock = el('replayClock');
-  const source = el('replayCamera'), pose = el('replayPose');
+  const source = el('replayCamera'), pose = el('replayPose'), view = el('clipView');
+  const readouts = [['Left', el('clipLeftHand')], ['Right', el('clipRightHand')]];
   const mount = el('clipMount'), lens = el('clipLens'), mode = el('clipMode');
   const mirrored = el('clipMirrored'), swap = el('clipSwap'), restore = el('clipReset');
   const rolls = { rollLeft: el('clipRollLeft'), rollRight: el('clipRollRight') };
-  const options = [mount, lens, mode, mirrored, swap, restore, ...Object.values(rolls)];
+  const options = [view, mount, lens, mode, mirrored, swap, restore, ...Object.values(rolls)];
   const sourceCtx = source.getContext('2d', { alpha: false });
   const poseCtx = pose.getContext('2d', { alpha: false });
+
+  function updateReadouts(hands = []) {
+    for (const [side, marker] of readouts) {
+      const visible = hands.some(({ hand }) => hand.label === side);
+      marker.classList.toggle('is-visible', visible);
+      marker.title = t(visible ? 'handTracked' : 'handNotTracked');
+    }
+  }
 
   open.onclick = () => fileInput.click();
   el('replayClose').onclick = () => dialog.close();
@@ -87,6 +96,11 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
     if (!file || open.disabled || dialog.open) return;
     const { settings, attachToHmd, colors } = begin();
     const tracking = new ReplayTracking(settings, attachToHmd);
+    view.value = 'back';
+    for (const [side, marker] of readouts) {
+      marker.style.setProperty('--marker', side === 'Left' ? colors.leftHand : colors.rightHand);
+    }
+    updateReadouts();
     const loading = new AbortController();
     const video = document.createElement('video');
     video.muted = true;
@@ -165,6 +179,7 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
       last = null;
       sourceCtx.clearRect(0, 0, source.width, source.height);
       poseCtx.clearRect(0, 0, pose.width, pose.height);
+      updateReadouts();
       setControls(true);
     }
     // A queued 'close' event can arrive after the next file is already open.
@@ -178,6 +193,15 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
       status.classList.add('error');
       write(status, error ? 'replayDetectorError' : 'replayError', { error });
     }
+
+    // Change the angle without rerunning the tracker or advancing the video.
+    function paintPose() {
+      drawPoseView(poseCtx, tracking.hands.map(h => h.hand), tracking.settings.controlMode,
+        attachToHmd, colors, t, view.value);
+    }
+    view.onchange = () => {
+      if (last && !closed && !view.disabled) paintPose();
+    };
 
     function paint() {
       const s = tracking.settings;
@@ -193,7 +217,8 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
         drawHandOverlay(sourceCtx, imgPts, hand, hand.lastCurls,
           gestures.palmConfident, source.width, source.height, s);
       }
-      drawPoseView(poseCtx, hands.map(h => h.hand), s.controlMode, attachToHmd, colors, t);
+      paintPose();
+      updateReadouts(hands);
       center.disabled = !hands.length;
       seek.value = String(last.time);
       clock.textContent = videoTime(last.time) + ' / ' + videoTime(video.duration);
@@ -335,10 +360,14 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
     function adjust(key, value) {
       if (!last || closed) return;
       const wasMirrored = !!tracking.settings.sourceMirrored;
-      if (key) tracking.adjust(key, value);
-      else tracking.restore();
-      if (!key) write(status, 'replayHint');
-      else if (['cameraOnHmd', 'sourceMirrored', 'lensMode'].includes(key)) write(status, 'clipRecenter');
+      if (key) {
+        tracking.adjust(key, value);
+        if (['cameraOnHmd', 'sourceMirrored', 'lensMode'].includes(key)) write(status, 'clipRecenter');
+      } else {
+        tracking.restore();
+        view.value = 'back';
+        write(status, 'replayHint');
+      }
       if (wasMirrored !== !!tracking.settings.sourceMirrored) {
         pause();
         setControls(true);

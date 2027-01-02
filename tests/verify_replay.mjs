@@ -104,13 +104,21 @@ console.log('TEST_REPLAY_VIDEO_ONLY_SETTINGS_OK');
 // Chromium can deliver the first dialog's close event after the next showModal.
 const noop = () => {};
 const drawn = [];
+const points = [];
+const captions = [];
+const strokes = new Set();
 const ctx = new Proxy({ createRadialGradient: () => ({ addColorStop: noop }),
+    arc(x, y) { points.push([x, y]); },
+    fillText(value) { captions.push(value); },
+    stroke() { strokes.add(this.strokeStyle); },
     drawImage(source) { drawn.push(source); } },
   { get: (obj, key) => obj[key] ?? noop });
 const controls = new Map();
 const el = id => {
   if (!controls.has(id)) controls.set(id, {
-    classList: { remove: noop, add: noop }, getContext: () => ctx, setAttribute: noop, focus: noop,
+    classList: { remove: noop, add: noop, toggle(name, state) { this[name] = state; } },
+    getContext: () => ctx, setAttribute: noop, focus: noop,
+    style: { setProperty(name, value) { this[name] = value; } },
     replaceChildren(...options) { this.options = options; },
   });
   return controls.get(id);
@@ -122,7 +130,7 @@ dialog.close = () => {
   dialog.open = false;
 };
 const play = el('replayPlay'), seek = el('replaySeek'), center = el('replayCenter');
-const file = el('videoFile'), status = el('replayStatus');
+const file = el('videoFile'), status = el('replayStatus'), view = el('clipView');
 let worker, video;
 const document = {
   getElementById: el,
@@ -162,12 +170,23 @@ initReplay({
     colors: { rightHand: '#abcdef', leftHand: '#eabcdf' } }),
   t: key => key, write: (control, key) => { control.key = key; }, drawHandOverlay: noop,
 });
+function checkReadouts(left, right) {
+  for (const [id, expected] of [['clipLeftHand', left], ['clipRightHand', right]]) {
+    assert.equal(el(id).classList['is-visible'], expected, id);
+    assert.equal(el(id).title, expected ? 'handTracked' : 'handNotTracked', id);
+  }
+}
 async function openClip() {
   file.files = [new Blob(['clip'])];
   file.onchange();
   assert.equal(dialog.open, true);
   assert.equal(play.disabled, true);
   assert.equal(center.disabled, true);
+  assert.equal(view.disabled, true);
+  assert.equal(view.value, 'back');
+  assert.equal(el('clipLeftHand').style['--marker'], '#eabcdf');
+  assert.equal(el('clipRightHand').style['--marker'], '#abcdef');
+  checkReadouts(false, false);
   assert.equal(seek.value, '0');
   video.onloadeddata();
   await tick();
@@ -188,6 +207,41 @@ try {
   await worker.finish({ landmarks: [] });
   assert.equal(seek.value, '1.2', 'An in-flight frame must not move a paused video');
   assert.equal(center.disabled, false);
+  assert.equal(view.disabled, false);
+  checkReadouts(false, true);
+  const redraw = angle => {
+    points.length = 0;
+    strokes.clear();
+    view.value = angle;
+    view.onchange();
+    assert.ok(points.length, 'Redraw immediately on the paused frame');
+    assert.ok(strokes.has(el('clipRightHand').style['--marker']));
+    assert.ok(!strokes.has(el('clipLeftHand').style['--marker']));
+    checkReadouts(false, true);
+    assert.deepEqual(captions, [], 'No hand initials, distances or arrow captions');
+    return points.slice();
+  };
+  const requests = worker.requests.length, images = drawn.length;
+  const originalPose = redraw('back');
+  for (const angle of ['front', 'left', 'right', 'top']) {
+    assert.notDeepEqual(redraw(angle), originalPose, angle);
+  }
+  assert.deepEqual(redraw('back'), originalPose);
+  redraw('left');
+  assert.equal(worker.requests.length, requests);
+  assert.equal(drawn.length, images, 'Changing the angle only redraws the 3D preview');
+  assert.equal(video.paused, true);
+  assert.equal(video.currentTime, 1.2);
+  assert.equal(seek.value, '1.2');
+  strokes.clear();
+  el('clipSwap').checked = true;
+  el('clipSwap').onchange();
+  checkReadouts(true, false);
+  assert.ok(strokes.has(el('clipLeftHand').style['--marker']));
+  assert.ok(!strokes.has(el('clipRightHand').style['--marker']));
+  el('clipSwap').checked = false;
+  el('clipSwap').onchange();
+  checkReadouts(false, true);
   play.onclick();
   video.currentTime = 1.23;
   video.next(0, { mediaTime: 1.23 });
@@ -223,8 +277,11 @@ try {
   assert.equal(seek.value, '1.2');
   assert.equal(play.disabled, false);
   assert.equal(el('clipMirrored').checked, true);
+  assert.equal(view.value, 'left');
   el('clipReset').onclick();
   await worker.finish();
+  assert.equal(view.value, 'back');
+  checkReadouts(false, true);
   assert.equal(drawn.filter(s => s === video).length, reads, 'Compare the original displayed pixels');
   assert.equal(el('clipRollLeft').value, '-71');
   assert.equal(el('clipRollLeft').disabled, false);
@@ -260,10 +317,18 @@ try {
   await worker.finish();
   assert.equal(el('replayClock').textContent, '0:03.10 / 0:10.00');
   assert.ok(worker.requests.every(({ time }, i, all) => !i || time >= all[i - 1].time + 2));
+  redraw('top');
+  el('replayForward').onclick();
+  video.onseeked();
+  await worker.finish({ landmarks: [] });
+  checkReadouts(false, false);
+  assert.equal(center.disabled, true);
+  assert.equal(view.value, 'top');
   el('replayForward').onclick();
   video.onseeked();
   const previous = worker, firstVideo = video;
   el('replayClose').onclick();
+  assert.equal(view.onchange, null);
   assert.equal(previous.terminated, true);
   assert.equal(firstVideo.src, undefined);
   await openClip();
@@ -274,7 +339,9 @@ try {
   await worker.finish();
   assert.equal(status.key, 'replayHint');
   assert.equal(video.paused, false);
+  checkReadouts(false, true);
   dialog.close();
+  checkReadouts(false, false);
   file.onchange();
   video.onerror();
   assert.equal(status.key, 'replayError');

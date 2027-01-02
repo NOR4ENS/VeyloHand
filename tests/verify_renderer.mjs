@@ -6,6 +6,7 @@ import * as projection from '../src/shared/cameraPose.mjs';
 import * as tracking from '../src/shared/trackingFrame.mjs';
 import { CenterCapture } from '../src/shared/calibration.mjs';
 import { drawPoseView } from '../src/renderer/poseView.mjs';
+import { initPlayground } from '../src/renderer/playground.mjs';
 import * as i18n from '../src/renderer/i18n.mjs';
 import * as palettes from '../src/renderer/palette.mjs';
 
@@ -78,7 +79,7 @@ const vrApi = new Proxy({
   { get: (o, k) => o[k] ?? ((...args) => { events.push([k, ...args]); }) });
 const media = { matches: false, addEventListener(event, fn) { this[event] = fn; } };
 const sandbox = {
-  CenterCapture, drawPoseView,
+  CenterCapture, drawPoseView, initPlayground,
   ...math, ...projection, ...tracking, ...i18n, ...palettes, document, window: { vrApi, addEventListener(type, fn) { windowEvents[type] = fn; }, matchMedia: () => media },
   performance: { now: () => now }, setTimeout, clearTimeout, console: { error: noop },
   OffscreenCanvas: class { getContext() { return ctx; } },
@@ -95,7 +96,7 @@ vrApi.isSmokeTest = false;
 const source = readFileSync(new URL('../src/renderer/renderer.js', import.meta.url), 'utf8');
 const api = vm.runInNewContext(source.slice(source.indexOf('const STORAGE_KEY'), source.indexOf('bootstrap().catch')) +
   'detector = fakeDetector; bindEvents(); settings.previewEnabled = false; ' +
-  '({ startTracking, switchCameraTo, trackers, settings, refreshVmtStatus, loadPersistedSettings, applyAppearance, running: () => isRunning, ' +
+  '({ startTracking, switchCameraTo, trackers, settings, playground, refreshVmtStatus, loadPersistedSettings, applyAppearance, running: () => isRunning, ' +
   'frame: () => { videoEl.currentTime += 0.016; return processVideoFrame(); } })', sandbox);
 await api.loadPersistedSettings();
 api.applyAppearance();
@@ -332,24 +333,27 @@ assert.equal(api.settings.centerCamX, 0);
 assert.equal(api.settings.refDistM, math.LENS_PRESETS.normal.refDist);
 console.log('TEST_CAMERA_CONTROLS_OK');
 // The pose preview must skip the second video copy and keep tracking active.
+assert.equal(dom.get('sceneTools').hidden, true);
 dom.get('viewPose').click();
-const copies = cameraDraws;
+assert.equal(dom.get('sceneTools').hidden, false);
+const copies = cameraDraws, draws = poseDraws;
 await frame(40);
-assert.equal(poseDraws, 1);
+assert.equal(poseDraws, draws + 1);
 assert.equal(cameraDraws - copies, 1);
 assert.equal(dom.get('chkMirror').disabled, true);
 assert.equal(dom.get('leftReadout').textContent, 'Left hand');
 assert.equal(dom.get('rightReadout').textContent, 'Right hand');
 assert.equal(dom.get('leftReadout').classList['is-visible'], true);
 assert.equal(dom.get('rightReadout').classList['is-visible'], false);
-assert.ok(previewText.includes('L'));
+assert.deepEqual(previewText, [], 'No wrist label or forward arrow');
 assert.doesNotMatch(previewText.join(' '), /\d+\s*(?:cm|см)/i);
 key('KeyV');
 await frame(40);
-assert.equal(poseDraws, 1);
+assert.equal(poseDraws, draws + 1);
 assert.equal(cameraDraws - copies, 3);
 assert.equal(dom.get('chkMirror').disabled, false);
-assert.deepEqual(previewText, ['L · GRIP']);
+assert.deepEqual(previewText, ['GRIP']);
+assert.equal(dom.get('sceneTools').hidden, true);
 dom.get('minusRollLeft').click();
 dom.get('plusRollRight').click();
 assert.equal(api.settings.rollLeft, -90);
@@ -387,12 +391,36 @@ assert.equal(dom.get('rightReadout').textContent, 'Правая рука');
 assert.equal(dom.get('rightReadout').classList['is-visible'], true);
 assert.match(dom.get('calibrationStatus').textContent, /установлен/);
 await frame(40);
-assert.deepEqual(previewText.sort(), ['Л · GRIP', 'П · GRIP']);
+assert.deepEqual(previewText, ['GRIP', 'GRIP']);
 key('KeyV');
 await frame(40);
-assert.ok(previewText.includes('Л') && previewText.includes('П'));
-assert.doesNotMatch(previewText.join(' '), /\d+\s*(?:cm|см)/i);
+assert.deepEqual(previewText, [], 'No side labels or distance markers in Russian');
+const lastEvent = events.length;
+dom.get('addCube').click();
+dom.get('addCube').click();
+const { cubes } = api.playground;
+assert.equal(cubes.length, 2);
+assert.match(dom.get('sceneHint').textContent, /кулак/);
+const positions = cubes.map(c => [...c.center]);
+for (const view of ['front', 'left', 'right', 'top', 'back']) {
+  select('sceneView', view);
+  assert.equal(api.playground.view, view);
+  assert.deepEqual(cubes.map(c => c.center), positions);
+}
+assert.equal(events.length, lastEvent, 'View and cube controls have no VMT or settings side effects');
+await frame(8);
+assert.deepEqual(cubes.map(c => c.heldBy), ['Left', 'Right']);
+change('chkGesturesEnabled', false);
+assert.ok(cubes.every(c => !c.heldBy));
+assert.doesNotMatch(dom.get('sceneHint').textContent, /кулак/);
+change('chkGesturesEnabled', true);
+change('chkPreview', false);
+assert.ok(dom.get('sceneTools').hidden);
+change('chkPreview', true);
+assert.equal(dom.get('sceneTools').hidden, false);
 key('KeyV');
+assert.ok(dom.get('sceneTools').hidden);
+console.log('TEST_PREVIEW_SCENE_INTEGRATION_OK');
 select('languageSelect', 'en');
 dom.get('btnAutoCenter').click();
 key('KeyW');
@@ -421,6 +449,18 @@ assert.equal(api.running(), false);
 assert.match(dom.get('stageMessage').textContent, /Camera disconnected/);
 select('languageSelect', 'ru');
 assert.match(dom.get('stageMessage').textContent, /Камера отключена/);
+key('KeyV');
+const offEvents = events.length;
+dom.get('clearCubes').click();
+assert.equal(cubes.length, 0);
+assert.equal(dom.get('clearCubes').disabled, true);
+const offDraws = poseDraws;
+dom.get('addCube').click();
+assert.equal(poseDraws, offDraws + 1);
+assert.equal(cubes.length, 1);
+assert.ok(dom.get('previewCanvas').classList['has-cubes']);
+assert.equal(events.length, offEvents, 'Cubes work offline without starting the camera');
+key('KeyV');
 await api.startTracking('one');
 sandbox.fakeDetector.detect = () => { throw new Error('Inference failed'); };
 await frame(16);

@@ -1,7 +1,8 @@
 import {
   HAND_B_LOCAL_LEFT_T, HAND_B_LOCAL_RIGHT_T, HAND_PALM_OFFSET_LEFT, HAND_PALM_OFFSET_RIGHT,
-  clamp, quatApply,
+  quatApply,
 } from '../shared/handMath.mjs';
+import { createCamera } from './poseCamera.mjs';
 
 const fingers = [
   // Knuckle offsets, spread and phalanx lengths in meters.
@@ -45,17 +46,17 @@ export function previewBones(hand, mode) {
   return { center, chains, palm: [point(-0.023, -0.059), ...chains.map(c => c[0]), point(0.022, -0.059)] };
 }
 
-// Looking slightly down from the player's side. Negative Z is forward.
-// A fixed scale keeps a reach visible even when both hands move together.
-export function projectPoint([x, y, z], baseY) {
-  const scale = 940 / (1 + (-z - 0.42) * 0.42);
-  return [640 + x * scale, 365 - ((y - baseY) * 0.93 - (z + 0.42) * 0.37) * scale];
+export function projectPoint([x, y, z], baseY, view = 'back') {
+  return createCamera(view).project([x, y - baseY, z]);
 }
 
-export function drawPoseView(ctx, hands, mode, attached, colors, t) {
+export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back', cubes = []) {
   const base = attached ? -0.18 : 1.15;
-  const project = v => projectPoint(v, base);
-  const floor = (x, z) => project([x, base - 0.18, z]);
+  const local = ([x, y, z]) => [x, y - base, z];
+  const camera = createCamera(view);
+  const { project, depth } = camera;
+  const palmPoint = v => project(local(v));
+  const floor = (x, z) => project([x, -0.24, z]);
   function path(points, color, width, fill) {
     ctx.beginPath();
     points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
@@ -64,13 +65,15 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t) {
       ctx.fillStyle = fill;
       ctx.fill();
     }
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.stroke();
+    if (width) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
   }
-  function dot([x, y], r, fill, stroke, width = 2) {
+  function dot([x, y], radius, fill, stroke, width = 2) {
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fillStyle = fill;
     ctx.fill();
     ctx.strokeStyle = stroke;
@@ -80,65 +83,90 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t) {
   ctx.save();
   ctx.lineJoin = ctx.lineCap = 'round';
   const sky = ctx.createRadialGradient(640, 300, 10, 640, 300, 720);
-  sky.addColorStop(0, '#152f44');
+  sky.addColorStop(0, '#162f45');
   sky.addColorStop(1, '#07111e');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, 1280, 720);
-  ctx.textAlign = 'center';
+
+  const line = i => i === 0 ? '#41647b' : i % 2 ? '#203749' : '#2b485e';
   for (let i = -8; i <= 8; i++) {
-    path([floor(i / 10, -1.1), floor(i / 10, -0.04)], i ? '#264256' : '#407188', 1.5);
+    path([floor(i / 10, -1.1), floor(i / 10, 0.1)], line(i), 1.5);
   }
-  for (let i = 1; i <= 11; i++) {
-    const z = -i / 10;
-    const y = floor(0, z)[1];
-    path([[100, y], [1180, y]], i % 2 ? '#213b50' : '#32526b', 1.5);
+  for (let i = -6; i <= 6; i++) {
+    const z = i / 10 - 0.5;
+    path([floor(-0.8, z), floor(0.8, z)], line(i), 1.5);
   }
-  ctx.fillStyle = '#b4d3e6';
-  ctx.font = '600 21px "Segoe UI", sans-serif';
-  path([[629, 43], [640, 32], [651, 43]], '#87daca', 3);
-  ctx.fillText(t('forward'), 640, 72);
-  ctx.font = '500 18px "Segoe UI", sans-serif';
-  ctx.fillText(t('poseCaption'), 640, 695);
-  if (!hands.length) {
-    ctx.font = '500 26px "Segoe UI", sans-serif';
-    ctx.fillText(t('poseEmpty'), 640, 280);
+
+  // Use the same camera and depth ordering for the floor, cubes, and both hands.
+  const items = cubes.map(cube => ({ cube, position: cube.center }));
+  for (const hand of hands) {
+    const bones = previewBones(hand, mode);
+    items.push({ ...bones, position: local(bones.center),
+      color: hand.label === 'Left' ? colors.leftHand : colors.rightHand });
   }
-  const items = hands.map(hand => ({ hand, ...previewBones(hand, mode) })).sort((a, b) => a.center[2] - b.center[2]);
-  let previousLabel;
-  for (const { hand, center, palm, chains, ray } of items) {
-    const color = hand.label === 'Left' ? colors.leftHand : colors.rightHand;
-    const [x, y] = project(center);
-    const ground = floor(center[0], center[2]);
-    const ink = '#091827';
-    ctx.setLineDash([4, 7]);
-    path([[x, y], ground], color + '99', 2);
-    ctx.setLineDash([]);
-    dot(ground, 9, ink, color);
-    if (ray) {
-      path([[x, y], project(ray)], color, 5);
-      dot(project(ray), 9, ink, color, 3);
-      dot([x, y], 18, ink, color, 6);
+  items.sort((a, b) => depth(a.position) - depth(b.position));
+  const ink = '#081524';
+  for (const { cube, position, color } of items) {
+    const [x, , z] = position;
+    if (cube) {
+      const s = cube.size * 0.56;
+      path([floor(x-s, z-s), floor(x+s, z-s), floor(x+s, z+s), floor(x-s, z+s)],
+        cube.color + '45', 1.5, '#03091485');
     } else {
-      path(palm.map(project), color, 4, color + '30');
+      const ground = floor(x, z);
+      ctx.setLineDash([4, 7]);
+      path([project(position), ground], color + '88', 2);
+      ctx.setLineDash([]);
+      dot(ground, 8, ink, color);
+    }
+  }
+
+  function drawCube({ center, size, color, near, heldBy }) {
+    const radius = size / 2;
+    const edge = heldBy ? '#ffffff' : near ? '#fff4be' : color;
+    // An axis-aligned box exposes at most one face on each axis.
+    for (const axis of [0, 2, 1]) {
+      const delta = camera.eye[axis] - center[axis];
+      if (Math.abs(delta) <= radius) continue;
+      const corners = [[-1,-1], [1,-1], [1,1], [-1,1]].map(([a,b]) => {
+        const p = [...center];
+        p[axis] += radius * Math.sign(delta);
+        p[(axis + 1) % 3] += radius * a;
+        p[(axis + 2) % 3] += radius * b;
+        return project(p);
+      });
+      path(corners, null, 0, color + (heldBy ? 'a0' : 'dd'));
+      const shade = axis === 1 ? '#ffffff36' : axis === 0 ? '#07132f67' : '#1a204124';
+      path(corners, edge, heldBy || near ? 4 : 2, shade);
+      // Inset edge helps distinguish the front face from the top in a shallow view.
+      const middle = [0, 1].map(i => corners.reduce((sum, p) => sum + p[i], 0) / 4);
+      path(corners.map(p => p.map((n, i) => n * 0.81 + middle[i] * 0.19)),
+        '#ffffff40', 1.5, '#ffffff08');
+    }
+  }
+  for (const { cube, position, color, palm, chains, ray } of items) {
+    if (cube) { drawCube(cube); continue; }
+    const point = project(position);
+    if (ray) {
+      path([point, palmPoint(ray)], color, 5);
+      dot(palmPoint(ray), 9, ink, color, 3);
+      dot(point, 18, ink, color, 6);
+    } else {
+      path(palm.map(palmPoint), color, 4, color + '30');
       for (const chain of chains) {
-        const points = chain.map(project);
+        const points = chain.map(palmPoint);
         path(points, ink, 13);
         path(points, color, 7);
         points.forEach((p, i) => dot(p, i === 3 ? 7 : 5, i === 3 ? '#ffffff' : ink, color, 3));
       }
-      dot([x, y], 6, color, ink);
+      dot(point, 6, color, ink);
     }
-    // Keep the marker in view even if the palm is outside the preview.
-    const tx = clamp(x, 30, 1250);
-    let ty = clamp(Math.max(y + 95, ground[1] + 36), 65, 644);
-    if (previousLabel && Math.abs(previousLabel.x - tx) < 45 && Math.abs(previousLabel.y - ty) < 45) {
-      ty = previousLabel.y + (previousLabel.y > 596 ? -48 : 48);
-    }
-    previousLabel = { x: tx, y: ty };
-    dot([tx, ty], 20, ink, color + '88');
-    ctx.fillStyle = color;
-    ctx.font = '600 21px "Segoe UI", sans-serif';
-    ctx.fillText(t(hand.label.toLowerCase()), tx, ty + 7);
+  }
+  if (!items.length) {
+    ctx.fillStyle = '#b4d3e6';
+    ctx.font = '500 26px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(t('poseEmpty'), 640, 280);
   }
   ctx.restore();
 }
