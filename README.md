@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/icon.png" width="96" alt="VeyloHand"></p>
 <h1 align="center">VeyloHand</h1>
 <p align="center">Use your webcam to control virtual hands in SteamVR.</p>
-<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.6.3 · MIT</p>
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.6.4 · MIT</p>
 
 VeyloHand turns a webcam feed into two virtual controllers via [Virtual Motion Tracker (VMT)](https://github.com/gpsnmeajp/VirtualMotionTracker/releases/tag/v0.15). Move individual fingers in **HANDS**, aim at menus in **WAND**, and walk or turn with gestures, a keyboard or a gamepad. Depth is estimated from a single camera. Good lighting and a clear view of both palms help.
 
@@ -9,18 +9,18 @@ VeyloHand turns a webcam feed into two virtual controllers via [Virtual Motion T
 
 ## Choose one Windows download
 
-The [website](https://nor4ens.github.io/VeyloHand/?lang=en) and [GitHub Releases](https://github.com/NOR4ENS/VeyloHand/releases/latest) link to the latest published version. The file names below are for the 1.6.3 build.
+The [website](https://nor4ens.github.io/VeyloHand/?lang=en) and [GitHub Releases](https://github.com/NOR4ENS/VeyloHand/releases/latest) link to the latest published version. The file names below are for the 1.6.4 build.
 
 | File | Use it for |
 | --- | --- |
-| [`VeyloHand-1.6.3-Setup-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.3/VeyloHand-1.6.3-Setup-x64.exe) | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
-| [`VeyloHand-1.6.3-Portable-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.3/VeyloHand-1.6.3-Portable-x64.exe) | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
-| [`SHA256SUMS.txt`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.3/SHA256SUMS.txt) | Check each downloaded EXE against its corresponding line. |
+| [`VeyloHand-1.6.4-Setup-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.4/VeyloHand-1.6.4-Setup-x64.exe) | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
+| [`VeyloHand-1.6.4-Portable-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.4/VeyloHand-1.6.4-Portable-x64.exe) | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
+| [`SHA256SUMS.txt`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.4/SHA256SUMS.txt) | Check each downloaded EXE against its corresponding line. |
 
 **These builds are unsigned.** Windows may show an unknown publisher warning. A matching SHA-256 checks the file against the manifest. It does not authenticate the publisher. Run this in PowerShell in your download folder and compare the full hash for your file.
 
 ~~~powershell
-Get-FileHash .\VeyloHand-1.6.3-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
+Get-FileHash .\VeyloHand-1.6.4-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
 Get-Content .\SHA256SUMS.txt
 ~~~
 
@@ -41,7 +41,13 @@ For a desk camera, the default **Mirror** view keeps your left hand on the left 
 
 A headset camera starts in **Back** view, looking in the same direction as the player. **Front** reverses the sides on screen. Drag the background to rotate the view freely. Changing the view leaves the game pose alone. If your hand snaps upright near the edge of the frame, check the lens selection and keep your wrist and fingertips in view.
 
-**Back of the hand.** In HANDS, straighten your fingers and slowly turn the back of your hand toward the camera. Keep your wrist and fingertips in view. If the 3D model flips the hand or makes the palm too small, VeyloHand 1.6.3 checks the visible joints to correct the pose. This helps prevent sudden changes in depth and accidental trigger presses. The correction works automatically with live video and recordings.
+**Palm and back of the hand.** In HANDS, slowly turn the back of your hand toward the camera, bend your index finger, then make a fist. VeyloHand checks wrist orientation against the wrist and four knuckles. A single camera has less information when the hand is edge-on or these joints are hidden. The app also checks for duplicate detections of the same hand.
+
+**Grip outside the frame.** Make a fist and wait until you have grabbed the object. If your hand leaves the frame, the controller keeps its last position, orientation, finger curls and grip. The hand indicator reads **grip held**. Bring your fist back to move the object again, or show an open hand to release it at the last tracked position. Press **Esc** in the main window to release all offscreen grips. If calibration is active, the first press cancels it.
+
+The trigger, buttons and movement gestures reset when a hand leaves the frame. The grip stays active while the camera delivers frames. Stopping tracking or losing tracking results for 1.5 seconds disconnects both controllers.
+
+**Aim.** In WAND, point the ray at your target and pinch your thumb and index finger. In HANDS you can also curl your index finger. VeyloHand briefly steadies the controller position and orientation during trigger presses and releases. Move your whole hand or turn your wrist to aim elsewhere.
 
 **Wrist tilt and turn.** Version 1.6.2 reverses forward and backward tilt and rotation around the vertical axis by default. This applies to both hands in HANDS and WAND in the preview and SteamVR. Reach, calibration and rotation in the plane of the screen stay the same.
 
@@ -57,8 +63,8 @@ To use the directions from 1.6.1, turn off **Tracking → Camera → Reverse wri
 
 Open **VR view** in the main window and click **+ Cube**. Add up to 12 cubes. They fall onto the grid, bounce and collide. **Clear** removes them all.
 
-- **Mouse.** Drag a cube and scroll to change its depth. Release it above another cube to stack them. This works even with the camera off.
-- **Hands.** Enable tracking and grip gestures. Bring an open hand near a cube until its edges light up, then make a fist to lift it. Open your hand while moving to throw. Each hand can hold a separate cube. Swipe with an open palm to knock a cube aside.
+- **Mouse.** Drag a cube with the left button to move it. Scroll down to bring it closer or up to push it away. Drag with the right button horizontally or vertically to rotate it. Hold **Shift** and drag horizontally with the right button to roll it around the viewing axis. This works even with the camera off.
+- **Hands.** Enable tracking and grip gestures. Bring an open hand near a cube until its edges light up, then make a fist to lift it. Turn your wrist to rotate it on all three axes. Open your hand while moving to throw. Each hand can hold a separate cube. Swipe with an open palm to knock a cube aside.
 
 Cubes only appear in the preview. Switching views and moving cubes leave tracking unchanged. While tracking is active, SteamVR still receives your usual poses and button presses.
 
@@ -90,6 +96,7 @@ Both editions share `%APPDATA%\vr-hand-tracking\settings.json` with version 1.1.
 | Action | Gesture or key |
 | --- | --- |
 | Grip / Trigger | Make a fist / pinch thumb and index finger. In HANDS you can also bend your index finger. |
+| Release all offscreen grips | Esc in the main window |
 | SteamVR menu | Hold thumb and little finger together for about 0.6 seconds. |
 | Movement | Pinch thumb and middle finger. Move your left hand to walk and your right hand sideways to turn. |
 | Keyboard movement | WASD or arrows, Q/E to turn, Shift to sprint. These movement keys work in the background when keyboard mode and tracking are active. |
@@ -124,13 +131,13 @@ npm run build
 
 **GitHub Actions** — choose **Actions → Build VeyloHand for Windows → Run workflow** for a test build. Download both executables and the manifest from **Artifacts**. Manual runs leave releases unchanged.
 
-Pushing a stable version tag such as `v1.6.3` starts a public release. The tag must match `package.json` and have a corresponding [release notes file](docs/releases/v1.6.3.md). The workflow tests the app, builds and launches Portable, checks both hashes, then publishes the two EXEs and `SHA256SUMS.txt`.
+Pushing a stable version tag such as `v1.6.4` starts a public release. The tag must match `package.json` and have a corresponding [release notes file](docs/releases/v1.6.4.md). The workflow tests the app, builds and launches Portable, checks both hashes, then publishes the two EXEs and `SHA256SUMS.txt`.
 
 ### Optional web installer
 
 Setup works offline. The web installer is under 1 MiB and downloads about 106 MiB from a public GitHub release during installation.
 
-In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.6.3` in the same repository, preserving their names — `VeyloHand-1.6.3-WebSetup-x64.exe`, `veylohand-1.6.3-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
+In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.6.4` in the same repository, preserving their names — `VeyloHand-1.6.4-WebSetup-x64.exe`, `veylohand-1.6.4-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
 
 ## License
 
