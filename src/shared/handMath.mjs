@@ -686,7 +686,8 @@ export function compute6DofPose(
   focalX = 0.46,
   flipPalm = false,
   distOverride = null,
-  palmRollDeg = 0
+  palmRollDeg = 0,
+  invertWrist = true
 ) {
   const palm = palmForPose(imgPts, worldPts, aspectHOverW, focalX, cameraOnHmd);
   const { distM, palmSpan } = distOverride === null
@@ -708,6 +709,9 @@ export function compute6DofPose(
     if (Math.abs(cameraTiltDeg) > 1e-3) {
       pt = rotateVecX(pt, -cameraTiltDeg);
     }
+    // Reflect the corrected palm landmarks in the player's XY plane. Rebuilding
+    // the normal below reverses pitch and yaw while preserving roll and reach.
+    if (invertWrist) pt[2] = -pt[2];
     ovrPts[idx] = pt;
   }
 

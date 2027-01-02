@@ -84,7 +84,8 @@ export function trackHands(result, trackers, settings, nowSec, aspectHOverW, att
       focalX,
       settings.flipPalm,
       null,
-      settings['roll' + label]
+      settings['roll' + label],
+      settings.invertWrist
     );
     if (![pose.camX, pose.camY, pose.distM, ...pose.quat].every(Number.isFinite)) continue;
     seenLabels.add(label);

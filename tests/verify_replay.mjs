@@ -183,6 +183,7 @@ async function openClip() {
   assert.equal(play.disabled, true);
   assert.equal(center.disabled, true);
   assert.equal(view.disabled, true);
+  assert.equal(el('clipInvertWrist').disabled, true);
   assert.equal(view.value, 'mirror');
   assert.equal(el('clipHandStyle').value, 'realistic');
   assert.equal(el('clipInvertDepth').checked, false);
@@ -200,7 +201,9 @@ try {
   assert.equal(center.disabled, false);
   video.currentTime = 1.2;
   video.next(0, { mediaTime: 1.2 });
-  await worker.finish(sample(0.5));
+  const tilted = sample(0.5);
+  tilted.worldLandmarks[0][0].z = 0.045;
+  await worker.finish(tilted);
   video.currentTime = 1.5;
   video.next(0, { mediaTime: 1.5 });
   play.onclick();
@@ -240,7 +243,16 @@ try {
   assert.equal(video.paused, true);
   assert.equal(video.currentTime, 1.2);
   assert.equal(seek.value, '1.2');
+  const beforeWrist = redraw('left');
+  assert.equal(el('clipInvertWrist').checked, true);
+  assert.equal(el('clipInvertWrist').disabled, false);
+  el('clipInvertWrist').checked = false;
+  el('clipInvertWrist').onchange();
+  assert.equal(el('clipInvertWrist').checked, false);
+  assert.equal(settings.invertWrist, undefined);
+  assert.equal(el('clipInvertDepth').checked, false);
   const beforeDepth = redraw('left');
+  assert.notDeepEqual(beforeDepth, beforeWrist, 'Redraw the paused wrist without waiting for another frame');
   el('clipInvertDepth').checked = true;
   el('clipInvertDepth').onchange();
   assert.equal(el('clipInvertDepth').checked, true);
@@ -284,6 +296,7 @@ try {
   assert.equal(el('clipHandStyle').hidden, true);
   el('clipMount').value = 'hmd';
   el('clipMount').onchange();
+  assert.equal(el('clipInvertWrist').checked, false);
   assert.equal(status.key, 'clipRecenter');
   const reads = drawn.filter(s => s === video).length;
   el('clipMirrored').checked = true;
@@ -297,6 +310,7 @@ try {
   assert.equal(view.value, 'left');
   el('clipReset').onclick();
   await worker.finish();
+  assert.equal(el('clipInvertWrist').checked, true);
   assert.equal(view.value, 'mirror');
   assert.equal(el('clipHandStyle').value, 'realistic');
   assert.equal(el('clipInvertDepth').checked, false);

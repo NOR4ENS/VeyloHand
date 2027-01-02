@@ -267,6 +267,13 @@ result = sample(0.12, 0.35);
 for (let i = 0; i < 40; i++) await frame(16);
 assert.ok(sent().pos[2] < startZ - 0.18);
 const refDist = api.settings.refDistM;
+assert.equal(dom.get('chkInvertWrist').checked, true);
+change('chkInvertWrist', false);
+assert.equal(events.at(-1)[1].invertWrist, false);
+assert.equal(api.settings.invertDepth, false);
+assert.equal(api.settings.refDistM, refDist);
+assert.equal(left.activeInVr, true);
+assert.equal(left.quatFilter.qPrev, null);
 change('chkInvertDepth', true);
 assert.equal(api.settings.invertDepth, true);
 assert.equal(api.settings.refDistM, refDist);
@@ -276,6 +283,7 @@ await frame(20);
 assert.ok(sent().pos[2] > startZ + 0.18);
 key('KeyC');
 assert.equal(api.settings.invertDepth, false);
+assert.equal(dom.get('chkInvertWrist').checked, false);
 assert.equal(api.playground.view, 'back');
 assert.equal(api.settings.centerCamX, 0);
 assert.equal(api.settings.cameraOnHmd, true);
@@ -346,7 +354,7 @@ change('chkFlipPalm', true);
 select('rollRight', '-75');
 dom.get('btnDeskSetup').click();
 for (const [field, expected] of Object.entries({ cameraOnHmd: false, spaceMode: 'auto',
-  controlMode: 'hands', swapHands: false, flipPalm: false, rollLeft: 0, rollRight: 0,
+  controlMode: 'hands', swapHands: false, flipPalm: false, invertWrist: true, rollLeft: 0, rollRight: 0,
   cameraTiltDeg: 0, lensMode: 'normal', theme: 'forest', locale: 'en', cameraDeviceId: 'one' })) {
   assert.equal(api.settings[field], expected, field);
 }
@@ -510,17 +518,19 @@ await frame(16);
 assert.equal(api.running(), false);
 assert.equal(events.filter(e => e[0] === 'setTrackingActive').at(-1)[1].active, false);
 assert.match(dom.get('stageMessage').textContent, /Ошибка распознавания.*Inference failed/);
-vrApi.loadSettings = async () => ({ settings: { locale: 'en', theme: 'unknown', handStyle: 'bad', invertDepth: 'false' }, installerLocale: 'ru' });
+vrApi.loadSettings = async () => ({ settings: { locale: 'en', theme: 'unknown', handStyle: 'bad', invertDepth: 'false', invertWrist: false }, installerLocale: 'ru' });
 await api.loadPersistedSettings();
 assert.equal(api.settings.locale, 'en');
 assert.equal(api.settings.theme, 'system');
 assert.equal(api.settings.handStyle, 'realistic');
 assert.equal(api.settings.invertDepth, false);
+assert.equal(api.settings.invertWrist, false);
 vrApi.loadSettings = async () => ({ settings: { centerCamX: 0.15, mirrorFrame: false, cameraOnHmd: false, rollRight: 'bad', rollLeft: -270 } });
 await api.loadPersistedSettings();
 assert.equal(api.settings.centerCamX, -0.15);
 assert.equal(api.settings.rollRight, 0);
 assert.equal(api.settings.rollLeft, -180);
+assert.equal(api.settings.invertWrist, true, 'Upgrade existing profiles to the new wrist directions');
 vrApi.loadSettings = async () => ({ settings: { ...api.settings } });
 await api.loadPersistedSettings();
 assert.equal(api.settings.centerCamX, -0.15);

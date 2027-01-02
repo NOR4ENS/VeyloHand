@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
   previewMode: 'camera',
   handStyle: 'realistic',
   invertDepth: false,
+  invertWrist: true,
   cameraDeviceId: '',
   cameraLabel: '',
   controlMode: 'hands',
@@ -76,6 +77,7 @@ function sanitizeSettings(raw, installerLocale) {
   merged.mirrorFrame = Boolean(merged.mirrorFrame);
   merged.sourceMirrored = merged.sourceMirrored === true;
   merged.invertDepth = merged.invertDepth === true;
+  merged.invertWrist = merged.invertWrist !== false;
   merged.flipPalm = Boolean(merged.flipPalm);
   merged.swapHands = Boolean(merged.swapHands);
   merged.cameraOnHmd = Boolean(merged.cameraOnHmd);
@@ -205,6 +207,7 @@ const els = {
   styleRealistic: document.getElementById('styleRealistic'),
   styleSkeleton: document.getElementById('styleSkeleton'),
   chkInvertDepth: document.getElementById('chkInvertDepth'),
+  chkInvertWrist: document.getElementById('chkInvertWrist'),
   leftReadout: document.getElementById('leftReadout'),
   rightReadout: document.getElementById('rightReadout'),
   stageOverlay: document.getElementById('stageOverlay'),
@@ -508,6 +511,7 @@ function syncUiFromSettings() {
   write(els.cameraHint, settings.invertDepth ? 'invertedHint' :
     settings.swapHands ? 'swappedHint' : settings.cameraOnHmd ? 'mountedHint' : 'deskHint');
   els.chkInvertDepth.checked = settings.invertDepth;
+  els.chkInvertWrist.checked = settings.invertWrist;
   els.handStyle.hidden = settings.controlMode !== 'hands';
   els.styleRealistic.setAttribute('aria-pressed', String(settings.handStyle === 'realistic'));
   els.styleSkeleton.setAttribute('aria-pressed', String(settings.handStyle === 'skeleton'));
@@ -643,7 +647,7 @@ function setMount(mounted, deskSetup = false) {
   settings.mirrorFrame = !mounted;
   if (deskSetup) {
     Object.assign(settings, { controlMode: 'hands', spaceMode: 'auto', flipPalm: false, sourceMirrored: false,
-      swapHands: false, cameraTiltDeg: 0, rollLeft: 0, rollRight: 0 });
+      swapHands: false, invertWrist: DEFAULT_SETTINGS.invertWrist, cameraTiltDeg: 0, rollLeft: 0, rollRight: 0 });
     applyPresetToTrackers(true);
   }
   resetCenter();
@@ -1546,11 +1550,13 @@ function bindEvents() {
     saveSettings();
   });
 
-  els.chkFlipPalm.addEventListener('change', () => {
-    settings.flipPalm = els.chkFlipPalm.checked;
-    for (const h of Object.values(trackers)) h.quatFilter.reset();
-    saveSettings(settings, true);
-  });
+  for (const [control, key] of [[els.chkFlipPalm, 'flipPalm'], [els.chkInvertWrist, 'invertWrist']]) {
+    control.addEventListener('change', () => {
+      settings[key] = control.checked;
+      for (const h of Object.values(trackers)) h.quatFilter.reset();
+      saveSettings();
+    });
+  }
 
   if (els.chkSwapHands) {
     els.chkSwapHands.addEventListener('change', () => {

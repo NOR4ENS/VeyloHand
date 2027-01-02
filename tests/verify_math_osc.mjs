@@ -135,7 +135,7 @@ for (const hand of ['Right', 'Left']) {
         const pose = compute6DofPose(img, mpW, hand, 0.5625, mounted, 'hands', tilt, 0.46, false, null, roll);
         const { wUp } = handWorldBasisFromQuat(pose.quat, hand);
         const a = roll * Math.PI / 180;
-        const expected = rotateVecX([Math.sin(a), Math.cos(a), 0], -tilt);
+        const expected = rotateVecX([Math.sin(a), Math.cos(a), 0], tilt);
         assert.ok(wUp.every((v, i) => Math.abs(v - expected[i]) < 1e-5), hand + ' up ' + wUp);
         const center = [0.12, -0.15, -0.59];
         const pos = controllerPosition(center, pose.quat, hand, 'hands');
@@ -199,6 +199,9 @@ console.log('TEST_VMT_BONES_AND_REACH_OK');
     for (let deg = 0; deg < 360; deg += 5) {
       const { img, mpW } = makeMpHand(deg, hand);
       const pose = compute6DofPose(img, mpW, hand, 0.5625, false, 'hands', 0.0, 0.46, false);
+      const { wZPalm } = handWorldBasisFromQuat(pose.quat, hand);
+      const expected = rotateY([0, 0, 1], -deg);
+      assert.ok(wZPalm.every((v, i) => Math.abs(v - expected[i]) < 1e-5), hand + ' yaw ' + deg);
       if (prevQ) {
         const dot = Math.abs(
           prevQ[0] * pose.quat[0] +
@@ -230,7 +233,7 @@ console.log('TEST_VMT_BONES_AND_REACH_OK');
   const imgTilt = mpTilt.map((p) => [0.5 + p[0] * 1.5, 0.5 + p[1] * 1.5, 0]);
   const poseTilt = compute6DofPose(imgTilt, mpTilt, 'Right', 0.5625, false, 'hands', 35.0, 0.46, false);
   const { wUp: upT, wZPalm: zpT } = handWorldBasisFromQuat(poseTilt.quat, 'Right');
-  assert.ok(upT[2] < -0.95 && zpT[1] > 0.95, `DESK_TILT_35 failed: up=${upT} zp=${zpT}`);
+  assert.ok(upT[2] > 0.95 && zpT[1] < -0.95, `DESK_TILT_35 failed: up=${upT} zp=${zpT}`);
   console.log('TEST_DESK_TILT_35_OK');
 }
 

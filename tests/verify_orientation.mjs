@@ -3,6 +3,7 @@ import { cameraToVr } from '../src/shared/cameraPose.mjs';
 import { LENS_PRESETS, compute6DofPose, computeRawDepth } from '../src/shared/handMath.mjs';
 import { createTrackers, trackHands } from '../src/shared/trackingFrame.mjs';
 import { previewBones } from '../src/renderer/poseView.mjs';
+import { createCamera } from '../src/renderer/poseCamera.mjs';
 
 const aspect = 9 / 16;
 const settings = {
@@ -11,7 +12,8 @@ const settings = {
 };
 
 // Project a rigid palm about its center. At 90° its wrist and weighted
-// knuckle center coincide in the image; fingers point forward in VR.
+// knuckle center coincide in the image; fingers point away from the user
+// in the input. Reversing the wrist should point them back at the user.
 function frame(label, mounted, degrees, failure, fist = false) {
   const side = label === 'Left' ? -1 : 1;
   const widthScale = label === 'Left' ? 0.975 : 1.025;
@@ -42,7 +44,6 @@ function frame(label, mounted, degrees, failure, fist = false) {
 
 for (const label of ['Left', 'Right']) {
   for (const cameraOnHmd of [false, true]) {
-    const cfg = { ...settings, cameraOnHmd };
     // Tilt alone must not change range, including at the narrowest projection.
     for (let angle = 0; angle <= 90; angle += 2) {
       const sample = frame(label, cameraOnHmd, angle);
@@ -53,6 +54,13 @@ for (const label of ['Left', 'Right']) {
       assert.equal(computeRawDepth(img, world, aspect, 0.85), pose.distM);
     }
     for (const failure of ['none', 'lostZ', 'flat', 'stale', 'partial']) {
+      for (const invertWrist of [true, false]) {
+        checkTilt(failure, invertWrist);
+      }
+    }
+    function checkTilt(failure, invertWrist) {
+      const cfg = { ...settings, cameraOnHmd, invertWrist };
+      const sign = invertWrist ? 1 : -1;
       const trackers = createTrackers();
       let count = 0;
       function step(degrees, fist = false) {
@@ -69,11 +77,11 @@ for (const label of ['Left', 'Right']) {
       cfg['span' + label] = hand.samples[0].palmSpan;
       for (let a = 5; a <= 90; a += 5) {
         const next = step(a);
-        assert.ok(next[2] <= up[2] + 1e-6, 'Wrist reversed during ' + failure);
+        assert.ok(sign * (next[2] - up[2]) >= -1e-6, 'Wrist reversed during ' + failure);
         up = next;
       }
       for (let i = 0; i < 15; i++) up = step(90);
-      assert.ok(up[2] < -0.995 && Math.abs(up[1]) < 0.05, label + ' ' + failure + ' ' + up);
+      assert.ok(sign * up[2] > 0.995 && Math.abs(up[1]) < 0.05, label + ' ' + failure + ' ' + up);
       assert.equal(hand.gripClicked, false);
       assert.equal(hand.triggerClicked, false);
       for (let a = 85; a >= 0; a -= 5) step(a);
@@ -87,12 +95,52 @@ for (const label of ['Left', 'Right']) {
       if (failure !== 'flat') {
         // If landmarks carry a depth sign, pointing back is also valid.
         for (let i = 0; i < 20; i++) up = step(-90);
-        assert.ok(up[2] > 0.995, 'Reverse tilt ' + failure);
+        assert.ok(sign * up[2] < -0.995, 'Reverse tilt ' + failure);
       }
     }
   }
 }
 console.log('TEST_HORIZONTAL_PALM_AND_RECOVERY_OK');
+
+// Rotate an upright hand edge-on, thumb away in the old mapping. In Top
+// view the player is at the bottom of the screen, looking toward -Z.
+const top = createCamera('top');
+for (const label of ['Left', 'Right']) {
+  for (const cameraOnHmd of [false, true]) {
+    const cfg = { ...settings, cameraOnHmd };
+    const sample = frame(label, cameraOnHmd, 0);
+    const side = label === 'Left' ? -1 : 1;
+    for (const p of sample.worldLandmarks[0]) {
+      p.z = -side * p.x;
+      p.x = 0;
+    }
+    for (const p of sample.landmarks[0]) {
+      p.z = -side * (p.x - 0.5);
+      p.x = 0.5;
+    }
+    const read = opts => trackHands(sample, createTrackers(), opts, 1, aspect, true)[0];
+    const old = read({ ...cfg, invertWrist: false });
+    const current = read(cfg);
+    const thumb = ({ hand }) => {
+      const { center, chains, up } = previewBones(hand, 'hands');
+      assert.ok(up[1] > 0.999);
+      return top.project(chains[0].at(-1))[1] - top.project(center)[1];
+    };
+    assert.ok(thumb(old) < -30 && thumb(current) > 30, label + ' sideways thumb');
+    assert.deepEqual(current.smoothPos, old.smoothPos);
+    assert.deepEqual(current.hand.lastCurls, old.hand.lastCurls);
+    assert.deepEqual(current.gestures, old.gestures);
+
+    const flat = frame(label, cameraOnHmd, 90, 'stale');
+    for (const invertWrist of [true, false]) {
+      const opts = { ...cfg, controlMode: 'wand', invertWrist };
+      const [{ hand }] = trackHands(flat, createTrackers(), opts, 1, aspect, true);
+      const { ray, center } = previewBones(hand, 'wand');
+      assert.ok((ray[2] - center[2]) * (invertWrist ? 1 : -1) > 0.23);
+    }
+  }
+}
+console.log('TEST_SIDEWAYS_THUMB_AND_WAND_DIRECTION_OK');
 
 // A flat hand to the side of the lens has separate wrist and knuckle
 // projections, even when the two points are exactly aligned in 3D.
@@ -121,7 +169,7 @@ for (const label of ['Left', 'Right']) {
           const [result] = trackHands(sample, createTrackers(), { ...settings, cameraOnHmd, lensMode }, 1, aspect, true);
           const { up } = previewBones(result.hand, 'hands');
           const info = [label, cameraOnHmd, lensMode, offset, failure, up].join(' ');
-          assert.ok(up[2] < -0.99, info);
+          assert.ok(up[2] > 0.99, info);
           assert.ok(Math.abs(result.hand.samples[0].distM - settings.refDistM) < 0.04, info);
         }
       }

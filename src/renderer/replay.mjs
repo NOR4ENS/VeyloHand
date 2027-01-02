@@ -80,7 +80,8 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
   const mirrored = el('clipMirrored'), swap = el('clipSwap'), restore = el('clipReset');
   const rolls = { rollLeft: el('clipRollLeft'), rollRight: el('clipRollRight') };
   const style = el('clipHandStyle'), invertDepth = el('clipInvertDepth');
-  const options = [view, style, mount, lens, mode, mirrored, invertDepth, swap, restore, ...Object.values(rolls)];
+  const invertWrist = el('clipInvertWrist');
+  const options = [view, style, mount, lens, mode, mirrored, invertDepth, invertWrist, swap, restore, ...Object.values(rolls)];
   const sourceCtx = source.getContext('2d', { alpha: false });
   const poseCtx = pose.getContext('2d', { alpha: false });
 
@@ -136,6 +137,7 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
       mode.value = s.controlMode;
       mirrored.checked = !!s.sourceMirrored;
       invertDepth.checked = !!s.invertDepth;
+      invertWrist.checked = s.invertWrist !== false;
       style.value = s.handStyle ?? 'realistic';
       style.hidden = s.controlMode !== 'hands';
       swap.checked = !!s.swapHands;
@@ -395,6 +397,7 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
       adjust('cameraOnHmd', mounted);
     };
     invertDepth.onchange = () => adjust('invertDepth', invertDepth.checked);
+    invertWrist.onchange = () => adjust('invertWrist', invertWrist.checked);
     lens.onchange = () => adjust('lensMode', lens.value);
     mode.onchange = () => adjust('controlMode', mode.value);
     mirrored.onchange = () => adjust('sourceMirrored', mirrored.checked);
