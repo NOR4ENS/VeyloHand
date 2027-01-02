@@ -10,6 +10,11 @@ export async function openDetector() {
   }));
 }
 
+function singleHandScore(result) {
+  if (result?.landmarks?.length !== 1) return undefined;
+  return (result.handedness || result.handednesses)?.[0]?.[0]?.score;
+}
+
 // Some GPU backends initialize successfully but fail on the first inference
 // or after losing the graphics context. Retry the same image once on CPU.
 export async function createDetector(createModel) {
@@ -43,19 +48,35 @@ export async function createDetector(createModel) {
     async detect(image, time, discontinuity = false) {
       if (closed) throw new Error('detectStopped');
       function run() {
+        const flush = discontinuity && hasHands;
+        // Reserve distinct timestamps for a flush and for an optional
+        // second look, even when seeking or decoding frames in quick succession.
+        let stamp = previousTime === null ? time : Math.max(time, previousTime + (flush ? 2 : 1));
         // VIDEO mode reuses hand regions from the previous image. After a
         // seek, reflection or camera switch, flush those regions with a blank
         // frame before measuring the new image. Never expose it to the UI.
-        if (discontinuity && hasHands) {
+        if (flush) {
           if (!blank || blank.width !== image.width || blank.height !== image.height) {
             blank = new OffscreenCanvas(image.width, image.height);
             blank.getContext('2d', { alpha: false }).fillRect(0, 0, image.width, image.height);
           }
-          model.detectForVideo(blank, (previousTime + time) / 2);
+          model.detectForVideo(blank, (previousTime + stamp) / 2);
         }
-        const result = model.detectForVideo(image, time);
+        let result = model.detectForVideo(image, stamp);
         if (!Array.isArray(result?.landmarks)) throw new Error('noResult');
-        previousTime = time;
+        // A weak first label can lock the wrong controller onto the hand.
+        // Refit its new region once on the same image, before assignment.
+        // Use only a stronger label at the same knuckle, retaining the
+        // original geometry. Continuous tracks need just one inference.
+        if ((!hasHands || discontinuity) && singleHandScore(result) < 0.8) {
+          const retry = model.detectForVideo(image, ++stamp);
+          const a = result.landmarks[0][9], b = retry?.landmarks?.[0]?.[9];
+          if (singleHandScore(retry) >= 0.85 && a && b && Math.hypot(a.x - b.x, a.y - b.y) < 0.08) {
+            const handedness = retry.handedness || retry.handednesses;
+            result = { ...result, handedness, handednesses: handedness };
+          }
+        }
+        previousTime = stamp;
         hasHands = result.landmarks.length > 0;
         return result;
       }

@@ -1,6 +1,6 @@
 {
   "name": "veylohand",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "productName": "VeyloHand",
   "description": "Webcam hand tracking and gesture controls for SteamVR via VMT",
   "author": "Xypic",

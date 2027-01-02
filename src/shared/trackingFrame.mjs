@@ -1,8 +1,8 @@
-import { cameraToVr, controllerPosition, playerX, stabilizePalm } from './cameraPose.mjs';
+import { cameraToVr, controllerPosition, playerX, stabilizePalm, validPalmSpan } from './cameraPose.mjs';
 import {
   LEFT_DEVICE_IDX, RIGHT_DEVICE_IDX, VMT_ENABLE_LEFT_KNUCKLES, VMT_ENABLE_RIGHT_KNUCKLES,
   LENS_PRESETS, HandTrackerState, clamp, compute3dFingerCurls, computePinchStrength,
-  compute6DofPose, resolveHandLabel, assignHandDetections, evaluateLocomotion, evaluateHandGestures,
+  compute6DofPose, recoverOpenPalm, resolveHandLabel, assignHandDetections, evaluateLocomotion, evaluateHandGestures,
 } from './handMath.mjs';
 
 export function createTrackers() {
@@ -73,9 +73,11 @@ export function trackHands(result, trackers, settings, nowSec, aspectHOverW, att
 
     const hand = trackers[label];
     if (hand.missing && nowSec - hand.lastSeenTime >= 0.35) hand.resetPose();
+    const reference = settings['span' + label];
+    const recovered = recoverOpenPalm(imgPts, worldPts, aspectHOverW, validPalmSpan(reference) ? reference : null);
     const pose = compute6DofPose(
       imgPts,
-      worldPts,
+      recovered?.points ?? worldPts,
       label,
       aspectHOverW,
       settings.cameraOnHmd,
@@ -95,7 +97,7 @@ export function trackHands(result, trackers, settings, nowSec, aspectHOverW, att
     hand.lastUv = curUv;
     hand.samples.push({ time: nowSec, camX: pose.camX, camY: pose.camY, distM: pose.distM, palmSpan: pose.palmSpan });
     if (hand.samples.length > 15) hand.samples.shift();
-    const measured = stabilizePalm(pose, settings['span' + label]);
+    const measured = stabilizePalm(pose, reference);
     const smoothPos = hand.filterPosition(cameraToVr(measured, settings, lensCfg, attachToHmd), nowSec);
     const smoothQuat = hand.quatFilter.filter(pose.quat, nowSec);
 
@@ -103,6 +105,12 @@ export function trackHands(result, trackers, settings, nowSec, aspectHOverW, att
     hand.reachCm = Math.round(-100 * smoothPos[2]);
 
     const rawCurls = compute3dFingerCurls(worldPts);
+    if (recovered) {
+      // Keep tentative corrections from masking an intentional curl.
+      // The four extended fingers say nothing about the thumb or pinches.
+      const weight = recovered.weight ** 2;
+      for (let j = 1; j <= 4; j++) rawCurls[j] += weight * (recovered.curls[j] - rawCurls[j]);
+    }
     const curls = hand.curlFilter.filter(rawCurls, nowSec).map((v) => clamp(v, 0.0, 1.0));
 
     const rawPinches = [

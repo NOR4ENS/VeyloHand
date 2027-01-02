@@ -3,8 +3,12 @@ import {
   HandTrackerState,
   OneEuroFilterVec,
   assignHandDetections,
+  compute3dFingerCurls,
   compute6DofPose,
+  LENS_PRESETS,
+  recoverOpenPalm,
 } from '../src/shared/handMath.mjs';
+import { createTrackers, trackHands } from '../src/shared/trackingFrame.mjs';
 
 function stepResponse(hz, level, axis) {
   const hand = new HandTrackerState('Right', 2, 6);
@@ -139,6 +143,97 @@ for (const swap of [false, true]) {
   assert.deepEqual(observe([0.73, 0.29], 2.03), [left, right]);
 }
 console.log('TEST_OCCLUSION_RECOVERY_OK');
+
+// A visible open hand can have a shrunken or reversed world fit. Project
+// the same slightly tilted hand into a widescreen image independently.
+for (const label of ['Left', 'Right']) {
+  const aspect = 9 / 16;
+  const settings = {
+    cameraOnHmd: false, controlMode: 'hands', gesturesEnabled: true, lensMode: 'normal',
+    centerCamX: 0, centerCamY: 0, refDistM: 0.65, cameraTiltDeg: 0,
+  };
+  const side = label === 'Left' ? -1 : 1;
+  const open = [[0, 0, 0]];
+  for (let i = 1; i <= 4; i++) open.push([-side * 0.018 * i, -0.015 * i, 0]);
+  for (const x of [-0.035, -0.01, 0.012, 0.035]) {
+    for (const y of [-0.095, -0.135, -0.16, -0.18]) open.push([side * x, y, x * 0.3]);
+  }
+  const scale = LENS_PRESETS.normal.focalX / settings.refDistM;
+  const project = points => points.map(([x, y, z]) => [0.5 + scale * x, 0.7 + scale * y / aspect, scale * z]);
+  function observe(image, fit) {
+    const xyz = ([x, y, z]) => ({ x, y, z });
+    const result = {
+      landmarks: [project(image).map(xyz)], worldLandmarks: [fit.map(xyz)],
+      handedness: [[{ categoryName: label, score: 1 }]],
+    };
+    const trackers = createTrackers();
+    // Keep each pose long enough to catch debounced clicks.
+    for (let i = 0; i < 6; i++) {
+      const [{ hand }] = trackHands(result, trackers, settings, i / 30, aspect, true);
+      assert.equal(hand.label, label);
+    }
+    return trackers[label];
+  }
+  const good = observe(open, open);
+  const span = good.samples[0].palmSpan;
+  settings['span' + label] = span;
+  const image = project(open);
+  assert.equal(recoverOpenPalm(image, open, aspect, span), null);
+  const small = open.map(p => p.map(v => v * 0.6));
+  assert.equal(recoverOpenPalm(project(small), small, aspect, null), null);
+
+  const fist = open.slice();
+  for (const i of [5, 9, 13, 17]) {
+    const [x, y, z] = open[i];
+    fist[i + 1] = [x, y, z + 0.04];
+    fist[i + 2] = [x, y + 0.025, z + 0.04];
+    fist[i + 3] = [x, y + 0.025, z + 0.02];
+  }
+  const indexBent = open.slice();
+  indexBent.splice(6, 3, ...fist.slice(6, 9));
+  const reversed = indexBent.map(([x, y, z]) => [-x, y, z]);
+  const collapsed = fist.map(([x, y, z]) => [x * 0.25, y * 0.5, z]);
+  for (const fit of [collapsed, reversed]) {
+    const hand = observe(open, fit);
+    const dot = hand.lastQuat.reduce((sum, v, i) => sum + v * good.lastQuat[i], 0);
+    assert.ok(Math.abs(dot) > 0.9999, label + ' recovered wrist');
+    assert.ok(hand.samples.every(p => Math.abs(p.distM - settings.refDistM) < 0.001 &&
+      Math.abs(p.palmSpan - span) < 0.001), label + ' calibration drift');
+    assert.ok(hand.lastCurls.slice(1).every(v => v < 0.1));
+    assert.ok(Math.abs(hand.lastCurls[0] - compute3dFingerCurls(fit)[0]) < 1e-6);
+    assert.equal(hand.triggerClicked, false);
+    assert.equal(hand.gripClicked, false);
+  }
+  // A real bend in even one finger, or a nearly edge-on palm, rules out recovery.
+  assert.equal(observe(indexBent, reversed).triggerClicked, true);
+  assert.equal(observe(fist, collapsed).gripClicked, true);
+  const edge = open.map(([x, y]) => [x * 0.1, y, x]);
+  assert.equal(recoverOpenPalm(project(edge), reversed, aspect, span), null);
+  const cropped = image.map(([x, y, z]) => [x, y - (image[12][1] + 0.01), z]);
+  assert.equal(recoverOpenPalm(cropped, reversed, aspect, span), null);
+
+  // A small fluctuation in a suspect fit must not toggle between two
+  // entirely different poses. Use the same fingers at two nearby palm sizes.
+  const collapsedSpan = compute6DofPose(image, collapsed, label, aspect, false, 'hands').palmSpan;
+  const atSize = ratio => {
+    const scaled = collapsed.map(p => p.map(v => v * span * ratio / collapsedSpan));
+    for (const i of [5, 9, 13, 17]) {
+      for (let k = 1; k <= 3; k++) {
+        scaled[i + k] = scaled[i].map((v, j) => v + fist[i + k][j] - fist[i][j]);
+      }
+    }
+    return recoverOpenPalm(image, scaled, aspect, span);
+  };
+  assert.equal(atSize(0.87), null);
+  const larger = atSize(0.805), smaller = atSize(0.795);
+  assert.ok(larger.weight > 0 && smaller.weight < 1 && larger.weight < smaller.weight);
+  assert.ok(Math.abs(larger.points[9][1] - smaller.points[9][1]) < 0.002);
+  settings['span' + label] = null;
+  const uncalibrated = observe(open, collapsed);
+  assert.ok(uncalibrated.samples[0].palmSpan > 0.15);
+  assert.equal(uncalibrated.gripClicked, false);
+}
+console.log('TEST_OPEN_PALM_RECOVERY_OK');
 
 // Точка 13 на изображении нужна лишь при расчёте глубины из пар ладони.
 const img = Array.from({ length: 10 }, () => [0.5, 0.5, 0]);

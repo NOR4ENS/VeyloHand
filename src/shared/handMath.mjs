@@ -583,6 +583,69 @@ function knuckleCenter(points) {
   return [0, 1, 2].map(i => (points[5][i] + 2 * points[9][i] + points[13][i]) / 4);
 }
 
+function palmSpan(points) {
+  let sum = 0;
+  for (const [i, j] of PALM_PAIRS) {
+    const edge = vSub(points[i], points[j]);
+    sum += vDot(edge, edge);
+  }
+  return Math.sqrt(sum);
+}
+
+// The world fit can collapse or reverse the knuckle order when the back
+// of an open hand faces the lens. Image landmarks have an independent
+// relative depth, in units of image width. Use them only when the full
+// palm and four extended fingers corroborate one another.
+export function recoverOpenPalm(img, world, aspect, referenceSpan) {
+  const axis = vSub(knuckleCenter(world), world[0]);
+  const across = vSub(world[17], world[5]);
+  const imgAxis = vSub(knuckleCenter(img), img[0]);
+  const imgAcross = vSub(img[17], img[5]);
+  imgAxis[1] *= aspect;
+  imgAcross[1] *= aspect;
+  const normal = vCross(imgAcross, imgAxis);
+  const reversed = normal[2] * vCross(across, axis)[2] < 0;
+  const length = Math.hypot(imgAxis[0], imgAxis[1]);
+  const width = Math.hypot(imgAcross[0], imgAcross[1]);
+  if (length < 1e-5 || width < 0.45 * length || width > 1.25 * length ||
+      Math.abs(normal[2]) < 0.8 * Math.max(vNorm(normal), width * length)) return null;
+
+  // A small hand with normal proportions is still a valid fit. Fade in
+  // the correction as both span and relative width shrink, so noisy
+  // measurements near either threshold do not switch poses each frame.
+  const expected = referenceSpan ?? 0.17;
+  const span = palmSpan(world);
+  const middleLength = vNorm(vSub(world[10], world[9])) + vNorm(vSub(world[11], world[10]))
+    + vNorm(vSub(world[12], world[11]));
+  const relativeWidth = vNorm(across) / Math.max(middleLength, 1e-6);
+  const collapse = clamp(Math.min((0.85 - span / expected) / 0.15, (0.60 - relativeWidth) / 0.10), 0, 1);
+  if (!collapse && !reversed) return null;
+  // Landmarks beyond the image edge are predictions, not visible joints.
+  if (img.some(([x, y], i) => (i === 0 || i >= 5) && (x < 0 || x > 1 || y < 0 || y > 1))) return null;
+
+  const points = img.map(([x, y, z]) => [x, y * aspect, z]);
+  const curls = compute3dFingerCurls(points);
+  for (let i = 1; i <= 4; i++) {
+    const mcp = 4 * i + 1;
+    const [x, y] = vSub(points[mcp], points[0]);
+    const [dx, dy] = vSub(points[mcp + 3], points[mcp]);
+    // A folded finger can also look straight, but points back at the wrist.
+    if (curls[i] > 0.42 || dx * x + dy * y <= 0.5 * length * Math.hypot(x, y)) return null;
+  }
+  // Blend wrist-relative coordinates. Interpolating across opposite
+  // knuckle orders would pass through a zero-width palm.
+  const weight = reversed ? 1 : collapse;
+  const targetSpan = reversed ? span + collapse * (expected - span) : expected;
+  const scale = targetSpan / palmSpan(points);
+  const corrected = points.map((p, i) => {
+    const target = vScale(vSub(p, points[0]), scale);
+    if (weight === 1) return target;
+    const fit = vSub(world[i], world[0]);
+    return fit.map((v, j) => v + weight * (target[j] - v));
+  });
+  return { points: corrected, curls, weight };
+}
+
 // When the fingers point along the lens, the wrist can overlap the MCPs.
 // Both a collapsed world Z and a stale upright fit would then point up.
 // Use the visible knuckle width as a ruler only in this foreshortened pose.

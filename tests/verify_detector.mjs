@@ -77,6 +77,65 @@ for (const failure of ['init', 'warmup', 'runtime', 'empty']) {
   }
 }
 
+// A first look with a weak label is refined once. A second look must
+// still describe one hand at the same location, with a confident label.
+{
+  function single(categoryName, score, x = 0.3) {
+    const points = Array.from({ length: 21 }, () => ({ x, y: 0.5, z: 0 }));
+    return { landmarks: [points], worldLandmarks: [points], handednesses: [[{ categoryName, score }]] };
+  }
+  const weak = single('Right', 0.62);
+  const strong = single('Left', 0.96, 0.31);
+  const pair = { ...strong, landmarks: [...strong.landmarks, ...weak.landmarks] };
+  for (const second of [strong, single('Left', 0.71), single('Left', 0.96, 0.7), pair, { landmarks: [] }]) {
+    const calls = [];
+    const results = [weak, second, weak, { landmarks: [] }, strong, pair];
+    const detector = await createDetector(() => ({
+      detectForVideo(frame, time) {
+        assert.equal(frame, image);
+        calls.push(time);
+        return results.shift();
+      },
+      close() {},
+    }));
+    const first = await detector.detect(image, 10);
+    assert.equal(first.landmarks, weak.landmarks);
+    assert.equal(first.worldLandmarks, weak.worldLandmarks);
+    assert.equal(first.handednesses, second === strong ? strong.handednesses : weak.handednesses);
+    assert.equal(await detector.detect(image, 11), weak);
+    assert.deepEqual((await detector.detect(image, 12)).landmarks, []);
+    assert.equal(await detector.detect(image, 20), strong);
+    assert.equal(await detector.detect(image, 30), pair);
+    assert.deepEqual(calls, [10, 11, 12, 13, 20, 30]);
+    detector.close();
+  }
+
+  // A seek right after a retry needs room for the blank frame, even if
+  // the caller's clock has not advanced. Both MediaPipe field names work.
+  const savedCanvas = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class { getContext() { return { fillRect() {} }; } };
+  const calls = [];
+  const results = [weak, strong, { landmarks: [] }, weak, { landmarks: strong.landmarks, handedness: strong.handednesses }];
+  const detector = await createDetector(() => ({
+    detectForVideo(frame, time) {
+      calls.push([frame === image, time]);
+      return results.shift();
+    },
+    close() {},
+  }));
+  try {
+    await detector.detect(image, 10);
+    const seek = await detector.detect(image, 10, true);
+    assert.equal(seek.handedness, strong.handednesses);
+    assert.equal(seek.landmarks, weak.landmarks);
+    assert.deepEqual(calls, [[true, 10], [true, 11], [false, 12], [true, 13], [true, 14]]);
+  } finally {
+    detector.close();
+    if (savedCanvas === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = savedCanvas;
+  }
+}
+
 let worker, transferred = 0;
 const canvas = { transferToImageBitmap() { transferred++; return {}; } };
 const previous = globalThis.Worker;
