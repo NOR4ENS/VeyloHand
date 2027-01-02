@@ -594,7 +594,6 @@ function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
   const axis = vSub(knuckleCenter(img), img[0]);
   const dx = axis[0] / width, dy = axis[1] * aspect / width;
   const rawRatio = Math.hypot(dx, dy);
-  if (rawRatio >= 1.3) return result;
 
   const span = Math.hypot(world[5][0] - world[17][0], world[5][1] - world[17][1]);
   if (span < 1e-5) return result;
@@ -616,6 +615,8 @@ function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
   const residual = Math.hypot(dx + rx * sign * 1.4, dy + ry * sign * 1.4);
   const support = Math.max(edgeOn, depthCue) * clamp((0.55 - residual) / 0.25, 0, 1);
   const ratio = rawRatio - support * Math.max(0, rawRatio - residual);
+  // Apply the length cutoff only after accounting for perspective.
+  if (ratio >= 1.3) return result;
   const shortAxis = clamp((0.8 - ratio) / 0.25, 0, 1);
   const evidence = Math.max(shortAxis, clamp((1.3 - ratio) / 0.30, 0, 1) * depthCue);
   if (!evidence) return result;
@@ -634,7 +635,9 @@ function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
   // width the true palm axis is [dx + rx*t, dy + ry*t, t], where (rx,ry)
   // is the lens ray through the wrist. Solve for a length of 1.4 widths.
   const a = 1 + rx * rx + ry * ry, b = rx * dx + ry * dy;
-  const t = (sign * Math.sqrt(b * b + a * (1.4 ** 2 - rawRatio ** 2)) - b) / a;
+  const discriminant = b * b + a * (1.4 ** 2 - rawRatio ** 2);
+  if (discriminant < 0) return result;
+  const t = (sign * Math.sqrt(discriminant) - b) / a;
   const wrist = vSub(mid, [(dx + rx*t) * span, (dy + ry*t) * span, t * span]);
   result.points = world.slice();
   result.points[0] = wrist.map((value, i) => world[0][i] + weight * (value - world[0][i]));

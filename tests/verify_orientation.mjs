@@ -100,9 +100,14 @@ for (const label of ['Left', 'Right']) {
   for (const cameraOnHmd of [false, true]) {
     for (const lensMode of Object.keys(LENS_PRESETS)) {
       const { focalX } = LENS_PRESETS[lensMode];
-      // The wrist can project a full palm width away from the knuckles
-      // on a wide lens, even when the detector loses all Z coordinates.
-      for (const offset of [0.18, lensMode === 'wide' ? 0.4 : 0.25]) {
+      // At the edge of a wide headset camera the wrist projects over
+      // 1.4 palm widths away from the knuckles. Cross the old 1.3 cutoff
+      // in small steps, keeping all landmarks inside the frame.
+      const offsets = [0.18, lensMode === 'wide' ? 0.4 : 0.25];
+      if (cameraOnHmd && lensMode === 'wide') {
+        for (let cm = 47; cm <= 57; ++cm) offsets.push(cm / 100);
+      }
+      for (const offset of offsets) {
         for (const failure of ['none', 'stale', 'lostZ', 'flat', 'partial']) {
           const sample = frame(label, cameraOnHmd, 90, failure);
           const actual = frame(label, cameraOnHmd, 90, 'none').worldLandmarks[0];
