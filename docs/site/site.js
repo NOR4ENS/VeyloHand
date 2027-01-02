@@ -12,8 +12,8 @@
     const src = 'docs/site/' + preview + '-' + lang + '.png';
     if (image.getAttribute('src') !== src) $('.preview a').href = image.src = src;
     image.alt = preview === 'pose'
-      ? (ru ? 'Вид в VR в VeyloHand 1.6.2 на демоданных' : 'VeyloHand 1.6.2 VR view with sample data')
-      : (ru ? 'Настройка цветов в VeyloHand 1.6.2' : 'VeyloHand 1.6.2 color editor');
+      ? (ru ? 'Вид в VR в VeyloHand 1.6.3 на демоданных' : 'VeyloHand 1.6.3 VR view with sample data')
+      : (ru ? 'Настройка цветов в VeyloHand 1.6.3' : 'VeyloHand 1.6.3 color editor');
     for (const button of previews) {
       const active = button.dataset.preview === preview;
       button.setAttribute('aria-pressed', String(active));
