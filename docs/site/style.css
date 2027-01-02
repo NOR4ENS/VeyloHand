@@ -526,6 +526,26 @@ li h3 {
 .preview {
   position: relative;
 }
+.preview-switch:not([hidden]) {
+  display: inline-flex;
+  padding: 4px;
+  margin-bottom: 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  gap: 4px;
+}
+.preview-switch button {
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dim);
+  border-radius: 8px;
+}
+.preview-switch button:hover,
+.preview-switch [aria-pressed='true'] {
+  background: #1d3033;
+  color: var(--a);
+}
 .preview img {
   width: 100%;
   height: auto;
@@ -544,6 +564,10 @@ li h3 {
 }
 .preview p {
   margin-top: 5px;
+}
+#preview-version {
+  color: var(--a);
+  font-size: 14px;
 }
 .moves {
   grid-template-columns: repeat(4, 1fr);
@@ -607,7 +631,7 @@ summary {
   gap: 18px;
   font-size: 18px;
   font-weight: 700;
-  padding: 21px 0;
+  padding: 21px 8px 21px 0;
   line-height: 1.45;
 }
 summary::-webkit-details-marker {
@@ -615,6 +639,7 @@ summary::-webkit-details-marker {
 }
 summary:after {
   content: '+';
+  flex: none;
   font: 24px monospace;
   color: var(--a);
   transition: transform 0.25s;

@@ -3,14 +3,35 @@
   const translations = [...document.querySelectorAll('[data-ru]')].map((el) => [el, el.textContent]);
   const languages = document.querySelectorAll('.langs button');
   const repo = 'https://github.com/NOR4ENS/VeyloHand';
+  let preview = 'pose';
+  const previews = document.querySelectorAll('[data-preview]');
+  function showPreview() {
+    const lang = document.documentElement.lang;
+    const ru = lang === 'ru';
+    const image = $('.preview img');
+    const src = 'docs/site/' + preview + '-' + lang + '.png';
+    if (image.getAttribute('src') !== src) $('.preview a').href = image.src = src;
+    image.alt = preview === 'pose'
+      ? (ru ? 'Вид в VR в VeyloHand 1.4.0 на демоданных' : 'VeyloHand 1.4.0 VR view with sample data')
+      : (ru ? 'Настройка цветов в VeyloHand 1.3.0' : 'VeyloHand 1.3.0 color editor');
+    for (const button of previews) {
+      const active = button.dataset.preview === preview;
+      button.setAttribute('aria-pressed', String(active));
+      $('#caption-' + button.dataset.preview).hidden = !active;
+    }
+  }
+  for (const button of previews) button.onclick = () => {
+    preview = button.dataset.preview;
+    showPreview();
+  };
+  $('.preview-switch').hidden = false;
   function translate(lang) {
     const ru = lang === 'ru';
     document.documentElement.lang = lang;
     document.title = 'VeyloHand — ' + (ru ? 'Трекинг рук для SteamVR' : 'Webcam hand tracking for SteamVR');
     for (const [el, en] of translations) el.textContent = ru ? el.dataset.ru : en;
     for (const btn of languages) btn.setAttribute('aria-pressed', btn.lang === lang);
-    $('.preview a').href = $('.preview img').src = 'docs/site/colors-' + lang + '.png';
-    $('.preview img').alt = ru ? 'Настройка цветов в VeyloHand 1.3.0' : 'VeyloHand 1.3.0 color editor';
+    showPreview();
     $('.doc').href = repo + '/blob/main/README' + (ru ? '.ru' : '') + '.md';
     document.dispatchEvent(new Event('translated'));
   }
@@ -75,6 +96,8 @@
     $('#installer').href = prefix + setup;
     $('#portable').href = prefix + portable;
     $('#checksums').href = prefix + 'SHA256SUMS.txt';
+    const [major, minor] = match[1].split('.').map(Number);
+    $('#preview-version').hidden = major > 1 || (major === 1 && minor >= 4);
   }
   latest().catch(() => {});
 })();
