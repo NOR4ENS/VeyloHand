@@ -82,6 +82,8 @@
     const release = await res.json();
     const match = /^v?(\d+\.\d+\.\d+)$/.exec(release.tag_name);
     if (!match || release.draft || release.prerelease) return;
+    // A cached response for the previous release must not downgrade the links.
+    if (match[1].localeCompare($('#version').textContent.slice(1), 'en', { numeric: true }) < 0) return;
     const prefix = repo + '/releases/download/' + release.tag_name + '/';
     const assets = new Set(
       release.assets
@@ -96,8 +98,6 @@
     $('#installer').href = prefix + setup;
     $('#portable').href = prefix + portable;
     $('#checksums').href = prefix + 'SHA256SUMS.txt';
-    const [major, minor] = match[1].split('.').map(Number);
-    $('#preview-version').hidden = major > 1 || (major === 1 && minor >= 4);
   }
   latest().catch(() => {});
 })();

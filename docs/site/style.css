@@ -565,10 +565,6 @@ li h3 {
 .preview p {
   margin-top: 5px;
 }
-#preview-version {
-  color: var(--a);
-  font-size: 14px;
-}
 .moves {
   grid-template-columns: repeat(4, 1fr);
   gap: 2%;

@@ -13,9 +13,9 @@ The [website](https://nor4ens.github.io/VeyloHand/?lang=en) and [GitHub Releases
 
 | File | Use it for |
 | --- | --- |
-| `VeyloHand-1.4.0-Setup-x64.exe` | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
-| `VeyloHand-1.4.0-Portable-x64.exe` | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
-| `SHA256SUMS.txt` | Check each downloaded EXE against its corresponding line. |
+| [`VeyloHand-1.4.0-Setup-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/VeyloHand-1.4.0-Setup-x64.exe) | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
+| [`VeyloHand-1.4.0-Portable-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/VeyloHand-1.4.0-Portable-x64.exe) | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
+| [`SHA256SUMS.txt`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/SHA256SUMS.txt) | Check each downloaded EXE against its corresponding line. |
 
 **These builds are unsigned.** Windows may show an unknown publisher warning. A matching SHA-256 checks the file against the manifest. It does not authenticate the publisher. Run this in PowerShell in your download folder and compare the full hash for your file.
 
