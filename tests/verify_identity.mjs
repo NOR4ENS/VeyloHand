@@ -13,12 +13,12 @@ function stream(cameraOnHmd, swapHands, hz = 30) {
   const trackers = createTrackers();
   const aspect = 9 / 16;
   const cfg = { cameraOnHmd, swapHands, cameraTiltDeg: 0, lensMode: 'normal',
-    centerCamX: 0, centerCamY: 0, refDistM: 0.6, controlMode: 'hands' };
+    centerCamX: 0, centerCamY: 0, refDistM: 0.6, controlMode: 'hands', gesturesEnabled: true };
   let time = 0;
   function observe(...detections) {
     time += 1 / hz;
     const result = { landmarks: [], worldLandmarks: [], handedness: [] };
-    for (const { side, x, tilt, raw, score } of detections) {
+    for (const { side, x, tilt, raw, score, fist } of detections) {
       const sign = (side === 'Left' ? -1 : 1) * (cameraOnHmd ? 1 : -1);
       const t = tilt * Math.PI / 180;
       const coords = [[0, 0.063]];
@@ -27,6 +27,12 @@ function stream(cameraOnHmd, swapHands, hz = 30) {
         for (const y of [-0.021, -0.06, -0.079, -0.10]) coords.push([dx, y]);
       }
       const world = coords.map(([u, v]) => ({ x: sign * u, y: v * Math.cos(t), z: v * Math.sin(t) }));
+      if (fist) for (const i of [5, 9, 13, 17]) {
+        const { x, y, z } = world[i];
+        world[i + 1] = { x, y, z: z + 0.04 };
+        world[i + 2] = { x, y: y + 0.025, z: z + 0.04 };
+        world[i + 3] = { x, y: y + 0.025, z: z + 0.02 };
+      }
       result.worldLandmarks.push(world);
       result.landmarks.push(world.map(p => ({
         x: (cameraOnHmd ? x : 1 - x) + p.x * 1.4, y: 0.5 + p.y * 1.4 / aspect, z: p.z * 1.4,
@@ -71,6 +77,54 @@ for (const mounted of [false, true]) for (const swap of [false, true]) {
     observe();
     assert.deepEqual(observe(palm('Left', 0.77, 0, 'Right'), palm('Right', 0.23, 0, 'Left')), ['Left', 'Right']);
 
+    // Both labels can be high-confidence yet inverted when tracking starts.
+    // No disappearance or crossing should be needed to fix the mistake.
+    for (const x of [0.3, 0.7]) {
+      const start = stream(mounted, swap, hz);
+      const left = start.trackers[swap ? 'Right' : 'Left'];
+      for (let i = 0; i < Math.ceil(0.1 * hz); i++) {
+        start(palm('Left', x, 0, 'Right'), palm('Right', 1 - x, 0, 'Left'));
+      }
+      let fixed = false;
+      for (let i = 0; i < hz; i++) {
+        const pair = [palm('Left', x), palm('Right', 1 - x)];
+        if (i % 2) pair.reverse();
+        const before = left.lastPalmPos[0];
+        const labels = start(...pair);
+        const correct = labels[0] === pair[0].side;
+        if (!fixed && correct) {
+          assert.ok(i / hz >= 0.24 && i / hz <= 0.24 + 1 / hz, 'Wait for consistent evidence');
+          assert.equal(left.lastPalmPos[0], before, 'Begin the correction at the current pose');
+          assert.equal(left.identity.vx, 0, 'Reassignment is not a swipe');
+          fixed = true;
+        }
+        if (fixed) assert.deepEqual(labels, pair.map(d => d.side), 'Correction must stick');
+      }
+      assert.ok(fixed, 'Two wrong initial labels locked the controllers to the wrong hands');
+    }
+
+    // Once established, two steady trajectories outrank a burst of bad labels.
+    const steady = stream(mounted, swap, hz);
+    for (let i = 0; i < hz; i++) steady(palm('Left', 0.3), palm('Right', 0.7));
+    for (let i = 0; i < hz / 2; i++) {
+      assert.deepEqual(steady(palm('Left', 0.3, 0, 'Right'), palm('Right', 0.7, 0, 'Left')),
+        ['Left', 'Right'], 'Keep established tracks through a misclassification');
+    }
+
+    // One palm faces the lens and the other faces away. They have the
+    // same projected knuckle order. Both fits survive the overlap, but
+    // their labels become identical and motion alone misses the crossing.
+    const overlap = stream(mounted, swap, hz);
+    function pass(x, hidden = false) {
+      return overlap(palm('Left', x, 0, 'Left', hidden ? 0.60 : 0.97),
+        palm('Left', 1 - x, 0, hidden ? 'Left' : 'Right', hidden ? 0.61 : 0.98));
+    }
+    for (let i = 0; i < hz; i++) pass(0.3);
+    for (const x of [0.33, 0.36, 0.39, 0.43, 0.47, 0.49, 0.5, 0.5, 0.5, 0.5,
+      0.51, 0.53, 0.57, 0.61, 0.64, 0.67, 0.70]) pass(x, Math.abs(x - 0.5) < 0.108);
+    for (let i = 0; i < hz / 2; i++) pass(0.7);
+    assert.deepEqual(pass(0.7), ['Left', 'Right'], 'Recheck sides after an ambiguous overlap');
+
     for (const side of ['Left', 'Right']) {
       const next = stream(mounted, swap, hz);
       assert.deepEqual(next(palm(side, 0.42)), [side]);
@@ -84,6 +138,33 @@ for (const mounted of [false, true]) for (const swap of [false, true]) {
       for (let frame = 0; frame < hz; ++frame) next(palm(other(side), 0.42));
       assert.deepEqual(next(palm(other(side), 0.42)), [other(side)]);
     }
+  }
+
+  // Do not apply a pending side correction in the middle of a grab.
+  const grab = stream(mounted, swap);
+  const fist = { ...palm('Left', 0.3), fist: true };
+  const owner = grab.trackers[swap ? 'Left' : 'Right'];
+  grab({ ...fist, raw: 'Right' }, palm('Right', 0.7, 0, 'Left'));
+  for (let i = 0; i < 20; i++) {
+    assert.deepEqual(grab(fist, palm('Right', 0.7)), ['Right', 'Left']);
+    assert.ok(owner.gripClicked, 'Keep the original grip through a conflict');
+  }
+  for (let i = 0; i < 30; i++) grab(palm('Left', 0.3), palm('Right', 0.7));
+  assert.ok(!owner.gripClicked);
+  assert.deepEqual(grab(palm('Left', 0.3), palm('Right', 0.7)), ['Left', 'Right']);
+
+  // Two isolated observations are insufficient even at very low frame rates.
+  const slow = stream(mounted, swap, 4);
+  slow(palm('Left', 0.3, 0, 'Right'), palm('Right', 0.7, 0, 'Left'));
+  for (let i = 0; i < 2; i++) assert.deepEqual(slow(palm('Left', 0.3), palm('Right', 0.7)), ['Right', 'Left']);
+  assert.deepEqual(slow(palm('Left', 0.3), palm('Right', 0.7)), ['Left', 'Right']);
+
+  const flicker = stream(mounted, swap);
+  flicker(palm('Left', 0.3), palm('Right', 0.7));
+  for (let i = 1; i <= 30; i++) {
+    const confidence = i % 6 === 0 ? 0.60 : 0.99;
+    assert.deepEqual(flicker(palm('Left', 0.3, 0, 'Right', confidence), palm('Right', 0.7, 0, 'Left')),
+      ['Left', 'Right'], 'Uncertain frames break the run of conflicting labels');
   }
 
   const move = stream(mounted, swap);

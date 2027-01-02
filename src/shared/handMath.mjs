@@ -971,11 +971,12 @@ function matchCost(hand, d, palm, nowSec, aspect, maxLead = 0.18) {
     + 0.065 * palmChange(prev.palm, palm);
 }
 
-function rememberMatch(hand, uv, palm, nowSec, tentative = null) {
+function rememberMatch(hand, uv, palm, nowSec, tentative = null, corrected = false) {
   if (!hand || !uv) return;
   const dt = nowSec - hand.lastSeenTime;
   let vx = 0, vy = 0;
-  if (hand.lastUv && dt > 0 && dt <= 0.10) {
+  // A change of assignment is not motion across the image.
+  if (!corrected && hand.lastUv && dt > 0 && dt <= 0.10) {
     const prev = hand.identity?.time === hand.lastSeenTime ? hand.identity : null;
     const weight = prev ? 0.7 : 1;
     const rate = weight / Math.max(dt, 1 / 120);
@@ -1078,21 +1079,6 @@ export function assignHandDetections(detections, trackers, nowSec, swapHands = f
     const direct = cost(left, 'Left', a, pa) + cost(right, 'Right', b, pb);
     const crossed = cost(right, 'Right', a, pa) + cost(left, 'Left', b, pb);
     aIsLeft = direct <= crossed;
-    // Screen order at startup and a crossing hidden by an occlusion can
-    // both leave an inverted pair. Require sustained, unambiguous labels
-    // before correcting a provisional match. Never exchange active grips.
-    const provisional = left.identity?.tentative && right.identity?.tentative;
-    if (provisional || left.missing || right.missing) {
-      if (!clearPair || left.gripClicked || right.gripClicked) {
-        tentative = {};
-      } else if (aIsLeft !== (a.rawLabel === 'Left')) {
-        const since = left.missing || right.missing ? nowSec : provisional?.since ?? nowSec;
-        if (nowSec - since >= 0.24) {
-          aIsLeft = a.rawLabel === 'Left';
-          corrected = true;
-        } else tentative = { since };
-      }
-    }
   } else {
     // One hand → two. Preserve a continuing hand even when the hands are
     // crossed and the detector gives both the same label.
@@ -1105,12 +1091,32 @@ export function assignHandDetections(detections, trackers, nowSec, swapHands = f
       aIsLeft = a.rawLabel !== b.rawLabel ? a.rawLabel === 'Left'
         : ((a.uv?.[0] ?? 0) <= (b.uv?.[0] ?? 1)) !== swapHands;
     }
-    // The first hand alone may already have been misclassified.
-    if (!clearPair || aIsLeft !== (a.rawLabel === 'Left')) tentative = {};
+  }
+  // A confident first pair can be inverted too. Track immediately, but
+  // require a run of clear observations to confirm or correct the pair.
+  // Recheck after an ambiguous overlap even if both fits survived it.
+  const interrupted = !bothRecent || left.missing || right.missing ||
+    nowSec - Math.min(left.lastSeenTime, right.lastSeenTime) >= 0.35 ||
+    (!clearPair && uvDist(a.uv, b.uv, aspect) < 0.065);
+  const prior = !interrupted && left.identity?.tentative && right.identity?.tentative;
+  if (interrupted || prior) {
+    if (!clearPair || left?.gripClicked || right?.gripClicked) {
+      tentative = {};
+    } else {
+      const conflict = aIsLeft !== (a.rawLabel === 'Left');
+      const continuing = prior?.conflict === conflict;
+      const since = continuing ? prior.since : nowSec;
+      const count = continuing ? prior.count + 1 : 1;
+      if (count < 3 || nowSec - since < 0.24) tentative = { conflict, since, count };
+      else if (conflict) {
+        aIsLeft = !aIsLeft;
+        corrected = true;
+      }
+    }
   }
   const first = aIsLeft ? 'Left' : 'Right', second = aIsLeft ? 'Right' : 'Left';
-  rememberMatch(trackers?.[first], a.uv, pa, nowSec, tentative);
-  rememberMatch(trackers?.[second], b.uv, pb, nowSec, tentative);
+  rememberMatch(trackers?.[first], a.uv, pa, nowSec, tentative, corrected);
+  rememberMatch(trackers?.[second], b.uv, pb, nowSec, tentative, corrected);
   return [{ ...a, label: first, corrected }, { ...b, label: second, corrected }];
 }
 
