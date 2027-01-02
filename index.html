@@ -3,12 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#070b0e">
+  <meta name="theme-color" content="#0b0a13">
   <title>VeyloHand — Webcam hand tracking for SteamVR</title>
   <meta name="description" content="Control two virtual hands in SteamVR with a webcam. Download VeyloHand for Windows x64, set up your camera and learn the gestures.">
   <meta property="og:title" content="VeyloHand — Hand tracking for SteamVR">
   <meta property="og:image" content="https://nor4ens.github.io/VeyloHand/docs/site/cover.png">
-  <link rel="icon" href="docs/icon.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:description" content="Turn your webcam into two virtual controllers for SteamVR. Free for Windows x64.">
+  <meta property="og:image:alt" content="VeyloHand • Hand tracking for SteamVR">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="docs/site/mark.svg">
   <link rel="stylesheet" href="docs/site/style.css">
   <script src="docs/site/site.js" defer></script>
   <script src="docs/site/hand.js" defer></script>
@@ -20,80 +25,120 @@
   <symbol id="ext" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
   <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.8-.25.8-.56v-2.16c-3.25.71-3.94-1.38-3.94-1.38-.52-1.35-1.29-1.71-1.29-1.71-1.06-.73.08-.71.08-.71 1.17.08 1.79 1.2 1.79 1.2 1.04 1.79 2.74 1.27 3.41.97.11-.75.41-1.27.74-1.56-2.59-.3-5.31-1.3-5.31-5.76 0-1.27.45-2.31 1.19-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.2a11 11 0 0 1 5.83 0c2.22-1.51 3.19-1.2 3.19-1.2.64 1.6.64 2.78.12 3.08a4.5 4.5 0 0 1 1.19 3.12c0 4.47-2.73 5.46-5.33 5.75.42.36.79 1.07.79 2.16v3.2c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></symbol>
   <symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></symbol>
+
+  <symbol id="camera" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="5"/><circle cx="12" cy="11" r="4"/><path d="M8 21h8M12 18v3"/></symbol>
+  <symbol id="goggles" viewBox="0 0 24 24"><path d="M6 5h12c2.5 0 3 2.2 3.4 5l.5 5c.4 4-4.4 5-6.5 2l-1.2-1.6c-1.4-1.8-3-1.8-4.4 0L8.6 17c-2.1 3-6.9 2-6.5-2l.5-5C3 7.2 3.5 5 6 5Z"/><path d="M7 10h.1M17 10h.1" stroke-width="3"/></symbol>
+  <symbol id="palette" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20c6 0-1.8-7 4-7h2a4 4 0 0 0 4-4c0-5-5-9-10-9Z"/><path stroke-width="3" d="M6 13h.1M8 8h.1M13 6.5h.1M17.5 10h.1"/></symbol>
+  <symbol id="zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5m-14-10.5h7m-3.5-3.5v7"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
 </svg>
 <header><div class="wrap bar">
-  <a class="brand" href="#top"><img width="36" height="36" src="docs/icon.png" alt="">VeyloHand</a>
-  <nav><a href="#setup" data-ru="Настройка">Setup guide</a><a href="#gestures" data-ru="Жесты">Gestures</a><a href="#faq">FAQ</a></nav>
-  <div class="tools"><div class="langs" hidden><button lang="en">EN</button><button lang="ru">RU</button></div>
-  <a class="github" href="https://github.com/NOR4ENS/VeyloHand" aria-label="GitHub"><svg><use href="#git"/></svg><span>GitHub</span><svg class="small"><use href="#ext"/></svg></a></div>
+  <a class="brand" href="#top"><img width="38" height="38" src="docs/site/mark.svg" alt="">VeyloHand</a>
+  <nav>
+    <a href="#preview" data-ru="Обзор">Overview</a>
+    <a href="#gestures" data-ru="Жесты">Gestures</a>
+    <a href="#setup" data-ru="Настройка">Setup</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+  <div class="tools">
+    <div class="langs" hidden><button lang="en">EN</button><button lang="ru">RU</button></div>
+    <a class="github" href="https://github.com/NOR4ENS/VeyloHand" aria-label="GitHub"><svg aria-hidden="true"><use href="#git"/></svg><span>GitHub</span><svg class="small" aria-hidden="true"><use href="#ext"/></svg></a>
+  </div>
 </div></header>
 <main>
-  <div class="hero wrap">
-    <div class="copy">
-      <a class="release" href="https://github.com/NOR4ENS/VeyloHand/releases/tag/v1.6.6"><i></i><span id="version">v1.6.6</span><span data-ru="О релизе">Release notes</span><svg class="small"><use href="#ext"/></svg></a>
-      <h1>Veylo<span>Hand</span></h1>
-      <h2 data-ru="Трекинг рук для SteamVR">Hand tracking for SteamVR</h2>
-      <p data-ru="Управляй двумя виртуальными контроллерами через обычную веб-камеру. Бери предметы, нажимай на спуск и перемещайся с помощью жестов.">Turn one webcam into two virtual controllers. Grab objects, pull the trigger and move through VR with your hands.</p>
-      <div class="actions">
-        <a class="button primary" id="installer" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.6/VeyloHand-1.6.6-Setup-x64.exe"><svg><use href="#download"/></svg><span data-ru="Скачать Setup">Download Setup</span></a>
-        <a class="button" id="portable" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.6/VeyloHand-1.6.6-Portable-x64.exe"><svg><use href="#box"/></svg>Portable</a>
+  <div class="stage">
+    <div class="hero wrap">
+      <div class="copy">
+        <a class="release" href="https://github.com/NOR4ENS/VeyloHand/releases/tag/v1.6.6"><span id="version">v1.6.6</span><span data-ru="Что нового">What's new</span><svg class="small" aria-hidden="true"><use href="#arrow"/></svg></a>
+        <h1><span data-ru="Трекинг рук">Hand tracking</span><br><span data-ru="для">for</span> <em>SteamVR</em></h1>
+        <p data-ru="Одна веб-камера превращает твои руки в два виртуальных контроллера. Бери предметы, целься и перемещайся в игре с помощью жестов.">Turn one webcam into two virtual controllers. Use your hands to pick up objects, aim and move through your game.</p>
+        <div class="actions">
+          <a class="button primary" id="installer" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.6/VeyloHand-1.6.6-Setup-x64.exe"><svg aria-hidden="true"><use href="#download"/></svg><span data-ru="Скачать Setup">Download Setup</span></a>
+          <a class="button" id="portable" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.6/VeyloHand-1.6.6-Portable-x64.exe"><svg aria-hidden="true"><use href="#box"/></svg>Portable</a>
+        </div>
+        <div class="meta"><svg aria-hidden="true"><use href="#win"/></svg>Windows x64 <b>·</b> <span data-ru="Бесплатно">Free</span> <b>·</b> <a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE">MIT</a> <b>·</b> <a id="checksums" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.6/SHA256SUMS.txt">SHA-256</a></div>
       </div>
-      <div class="meta"><svg><use href="#win"/></svg>Windows x64 <b>·</b> <span data-ru="Бесплатно">Free</span> <b>·</b> <a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE">MIT</a> <b>·</b> <a id="checksums" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.6/SHA256SUMS.txt">SHA-256</a></div>
+      <figure class="demo">
+        <canvas width="1200" height="1200" aria-hidden="true"></canvas>
+        <noscript><img width="940" height="940" src="docs/site/hand.webp" alt=""></noscript>
+        <figcaption hidden>
+          <span class="readout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 5 14 8-7 1.5L11 21zM3 10l-1 2M12 2l1-1M4 3 2 1"/></svg><span data-ru="Потяни за точку">Drag a joint</span></span>
+          <button id="reset-pose" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 1 7"/></svg></button>
+          <button id="motion"><svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></svg></button>
+        </figcaption>
+      </figure>
     </div>
-    <figure class="demo">
-      <div class="grid"></div>
-      <canvas width="1200" height="1200" aria-hidden="true"></canvas>
-      <noscript><img src="docs/site/cover.png" alt="VeyloHand"></noscript>
-      <figcaption><span class="readout" data-ru="Потяни за точку">Drag a joint</span><button id="reset-pose" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 1 7"/></svg></button>
-      <button id="motion" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></svg></button></figcaption>
-    </figure>
   </div>
-  <div class="band"><div class="wrap features">
-    <article><svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="18" rx="5"/><circle cx="16" cy="15" r="5"/><path d="M11 28h10M16 24v4M24 10h.3"/></svg><div><h3 data-ru="Одна камера">One camera</h3><p data-ru="Веб-камера или смартфон с Iriun Webcam.">Use a webcam or a phone with Iriun Webcam.</p></div></article>
-    <article><svg viewBox="0 0 32 32"><path d="M8 16V8a2 2 0 0 1 4 0v6-10a2 2 0 0 1 4 0v10-9a2 2 0 0 1 4 0v10-6a2 2 0 0 1 4 0v10c0 13-12 13-17 6l-5-8c-1.5-3 1.5-4 3-2l3 3z" transform="translate(3 0)"/></svg><div><h3 data-ru="Десять пальцев">Ten fingers</h3><p data-ru="HANDS отслеживает пальцы, WAND помогает выбирать пункты меню.">Track individual fingers in HANDS or point at menus in WAND.</p></div></article>
-    <article><svg viewBox="0 0 32 32"><rect x="6" y="6" width="20" height="20" rx="4"/><rect x="12" y="12" width="8" height="8" rx="1"/><path d="M11 2v4m5-4v4m5-4v4M11 26v4m5-4v4m5-4v4M2 11h4m-4 5h4m-4 5h4m20-10h4m-4 5h4m-4 5h4"/></svg><div><h3 data-ru="Обработка на ПК">Local processing</h3><p data-ru="MediaPipe распознаёт движения на твоём компьютере.">MediaPipe detects hand movements on your PC.</p></div></article>
-  </div></div>
-  <section id="setup" class="wrap split">
-    <div><div class="kicker" data-ru="Первый запуск">Getting started</div><h2 data-ru="Настройка трекинга">Set up tracking</h2>
-      <ol>
-        <li><h3 data-ru="Запусти SteamVR">Start SteamVR</h3><p><a href="https://store.steampowered.com/app/250820/SteamVR/">SteamVR</a> <span data-ru="нужно запустить хотя бы один раз. Подключи веб-камеру или">needs to run at least once. Connect a webcam or</span> <a href="#phone" data-ru="настрой телефон">set up a phone</a>.</p></li>
-        <li><h3 data-ru="Открой VeyloHand">Open VeyloHand</h3><p data-ru="Выбери Setup для установки или запусти Portable. Разреши доступ к камере и выбери её в приложении.">Install with Setup or run Portable. Allow camera access and select your camera in the app.</p></li>
-        <li><h3 data-ru="Подключи контроллеры">Connect the controllers</h3><p><span data-ru="Если приложение попросит, установи">If prompted, install</span> <a href="https://github.com/gpsnmeajp/VirtualMotionTracker/releases/tag/v0.15">VMT v0.15</a> <span data-ru="через VeyloHand. Перезапусти SteamVR и нажми «Проверить».">through VeyloHand. Restart SteamVR and click Check again.</span></p></li>
-        <li><h3 data-ru="Откалибруй руки">Center your hands</h3><p><span data-ru="Для камеры у монитора нажми «Настроить для стола». Выбери 1× или 0,5× и запусти «Калибровку двух рук». Для быстрой центровки нажми">For a camera by your monitor, click Desk defaults. Select 1× or 0.5× and click Calibrate both hands. For quick centering, press</span> <kbd data-ru="Пробел">Space</kbd>.</p></li>
-      </ol>
+  <section class="wrap" id="preview">
+    <div class="section-head">
+      <h2 data-ru="Внутри VeyloHand">Inside VeyloHand</h2>
+      <div class="preview-switch" hidden>
+        <button data-preview="app" aria-pressed="true"><svg aria-hidden="true"><use href="#camera"/></svg><span data-ru="Камера">Camera</span></button>
+        <button data-preview="pose" aria-pressed="false"><svg aria-hidden="true"><use href="#goggles"/></svg><span data-ru="Вид в VR">VR view</span></button>
+        <button data-preview="physics" aria-pressed="false"><svg aria-hidden="true"><use href="#box"/></svg><span data-ru="Физика">Physics</span></button>
+        <button data-preview="colors" aria-pressed="false"><svg aria-hidden="true"><use href="#palette"/></svg><span data-ru="Цвета">Colors</span></button>
+      </div>
     </div>
     <figure class="preview">
-      <div class="preview-switch" hidden>
-        <button type="button" data-preview="pose" aria-pressed="true" data-ru="Вид в VR · 1.6">VR view · 1.6</button>
-        <button type="button" data-preview="colors" aria-pressed="false" data-ru="Цвета">Colors</button>
-      </div>
-      <a href="docs/site/pose-en.png" target="_blank" rel="noopener"><img width="1320" height="800" src="docs/site/pose-en.png" loading="lazy" alt="VeyloHand 1.6.6 VR view with sample data"></a>
-      <figcaption>
-      <div id="caption-pose">
-        <strong data-ru="Проверка рук до запуска игры">Check your hands before playing</strong>
-        <p data-ru="Нажми V и выбери «3D-руки» или «Скелет». Посмотри сбоку, как наклоняется кисть. Скрести руки и проверь цвета манжет. Попробуй сбить башню из кубов и рассмотри столкновение на скорости ¼×.">Press V and choose 3D hands or Skeleton. Check wrist tilt from the side, then cross your hands and follow the cuff colors. Try knocking down a tower of cubes and watch the impact at quarter speed.</p>
-      </div>
-      <div id="caption-colors" hidden>
-        <strong data-ru="Своя палитра">Custom palette</strong>
-        <p data-ru="В меню «Цвета» можно изменить интерфейс, значок окна и маркеры каждой руки. На снимке показаны демоданные версии 1.6.6.">Use Colors to customize the interface, window icon and markers for each hand. Shown with sample data in v1.6.6.</p>
-      </div>
+      <a href="docs/app-en.png" target="_blank" rel="noopener"><img width="1650" height="1000" src="docs/app-en.png" loading="lazy" alt="VeyloHand camera preview with hand landmarks"><svg aria-hidden="true"><use href="#zoom"/></svg></a>
+      <figcaption aria-live="polite">
+        <p id="caption-pose" hidden data-ru="Нажми V, чтобы посмотреть на руки с шести ракурсов. Переключись с 3D-рук на скелет и проверь, как сгибаются пальцы.">Press V to see your hands from six angles. Switch from 3D hands to the skeleton to check how your fingers bend.</p>
+        <p id="caption-app" data-ru="Цветные точки отмечают суставы пальцев и запястья. Подними одну руку и проверь, совпадает ли цвет с её индикатором.">Colored dots mark your finger joints and wrists. Raise one hand and check that its dots match the color beside its name.</p>
+        <p id="caption-physics" hidden data-ru="Выбери «Сбить башню» в списке тестовых сцен. Замедли удар до ¼× или разбери его по кадрам. Камера для этого не нужна.">Choose Knockdown from the test scenes. Watch the impact at quarter speed or step through it frame by frame. No camera required.</p>
+        <p id="caption-colors" hidden data-ru="В меню «Цвета» настрой фон, акценты, значок окна и маркеры каждой руки. Изменения сразу видны в предпросмотре.">Open Colors to customize the background, accents, window icon and markers for each hand. Preview your changes as you go.</p>
+        <small data-ru="Демоданные">Sample data</small>
       </figcaption>
     </figure>
+    <dialog aria-labelledby="shot-name">
+      <div class="viewer-bar">
+        <strong id="shot-name"></strong>
+        <a class="original" href="docs/app-en.png" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#ext"/></svg></a>
+        <button class="prev"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button class="next"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button class="close" autofocus><svg viewBox="0 0 24 24"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
+      </div>
+      <img alt="">
+    </dialog>
   </section>
-  <div class="band"><section id="gestures" class="wrap">
-    <div class="kicker" data-ru="Управление">Controls</div><h2 data-ru="Жесты в SteamVR">SteamVR gestures</h2>
+  <section id="gestures" class="wrap">
+    <h2 data-ru="Жесты в SteamVR">SteamVR gestures</h2>
     <div class="moves">
-      <article><h3 data-ru="Хват">Grip</h3><p data-ru="Сожми кулак, чтобы взять предмет. За кадром хват сохранится. Покажи открытую ладонь или нажми Esc в приложении, чтобы отпустить предмет за кадром.">Make a fist to grab an object. The grip stays active outside the frame. Show an open hand to release, or press Esc in the app to clear offscreen grips.</p></article>
+      <article><h3 data-ru="Хват">Grip</h3><p data-ru="Сожми кулак, чтобы взять предмет. Раскрой ладонь, чтобы отпустить. Если рука за кадром, хват сохранится. Сбросить его можно клавишей Esc в приложении.">Make a fist to grab an object. The grip stays active outside the frame. Show an open hand to release, or press Esc in the app to clear offscreen grips.</p></article>
       <article><h3 data-ru="Спуск">Trigger</h3><p data-ru="Соедини большой и указательный пальцы. В HANDS можно просто согнуть указательный. При нажатии и отпускании прицел ненадолго стабилизируется.">Pinch your thumb and index finger. In HANDS you can also curl your index finger. Aim briefly steadies as you press and release the trigger.</p></article>
       <article><h3 data-ru="Ходьба и поворот">Walk and turn</h3><p data-ru="Соедини большой и средний пальцы. Двигай левой рукой для ходьбы, правой в стороны для поворота.">Pinch thumb and middle finger. Move your left hand to walk or your right hand sideways to turn.</p></article>
-      <article><h3 data-ru="Меню SteamVR">SteamVR menu</h3><p data-ru="Удерживай большой палец и мизинец вместе около 0,6 секунды.">Hold your thumb and little finger together for about 0.6 seconds.</p></article>
+      <article><h3 data-ru="Меню SteamVR">SteamVR menu</h3><p data-ru="Поверни ладонь к камере и соедини большой палец с мизинцем на 0,6 секунды. В HANDS выпрями указательный и средний пальцы.">Face your palm toward the camera. Touch your thumb to your little finger for about 0.6 seconds. In HANDS, keep your index and middle fingers straight.</p></article>
     </div>
-    <div class="keys"><kbd>G</kbd> HANDS / WAND <kbd>L</kbd> <span data-ru="Движение">Movement</span><kbd>M</kbd> <span data-ru="Отразить видео">Mirror video</span><kbd>C</kbd> <span data-ru="Камера на шлеме">Headset camera</span></div>
-  </section></div>
+    <div class="keys">
+      <span><kbd>G</kbd> HANDS / WAND</span>
+      <span><kbd>L</kbd> <span data-ru="Движение">Movement</span></span>
+      <span><kbd>M</kbd> <span data-ru="Отразить видео">Mirror video</span></span>
+      <span><kbd>C</kbd> <span data-ru="Камера на шлеме">Headset camera</span></span>
+    </div>
+  </section>
+  <section id="setup" class="wrap split">
+    <div>
+      <h2 data-ru="Первый запуск">First steps</h2>
+      <img class="diagram" width="520" height="400" src="docs/site/setup.svg" loading="lazy" alt="">
+    </div>
+    <ol>
+      <li><h3 data-ru="Запусти SteamVR">Start SteamVR</h3><p><a href="https://store.steampowered.com/app/250820/SteamVR/">SteamVR</a> <span data-ru="нужно запустить хотя бы один раз. Подключи веб-камеру или">needs to run at least once. Connect a webcam or</span> <a href="#phone" data-ru="настрой телефон">set up a phone</a>.</p></li>
+      <li><h3 data-ru="Открой VeyloHand">Open VeyloHand</h3><p data-ru="Выбери Setup для установки или запусти Portable. Разреши доступ к камере и выбери её в приложении.">Install with Setup or run Portable. Allow camera access and select your camera in the app.</p></li>
+      <li><h3 data-ru="Подключи контроллеры">Connect the controllers</h3><p><span data-ru="Если приложение попросит, установи">If prompted, install</span> <a href="https://github.com/gpsnmeajp/VirtualMotionTracker/releases/tag/v0.15">VMT v0.15</a> <span data-ru="через VeyloHand. Перезапусти SteamVR и нажми «Проверить».">through VeyloHand. Restart SteamVR and click Check again.</span></p></li>
+      <li><h3 data-ru="Откалибруй руки">Center your hands</h3><p><span data-ru="Для камеры у монитора нажми «Настроить для стола». Выбери 1× или 0,5× и запусти «Калибровку двух рук». Для быстрой центровки нажми">For a camera by your monitor, click Desk defaults. Select 1× or 0.5× and click Calibrate both hands. For quick centering, press</span> <kbd data-ru="Пробел">Space</kbd>.</p></li>
+    </ol>
+  </section>
   <section id="faq" class="wrap split">
-    <div><div class="kicker" data-ru="Помощь">Support</div><h2 data-ru="Вопросы и ответы">FAQ</h2><a class="doc" href="https://github.com/NOR4ENS/VeyloHand/blob/main/README.md"><span data-ru="Полная инструкция">Full guide</span> ↗</a></div>
+    <div><h2 data-ru="Вопросы и ответы">FAQ</h2><a class="doc" href="https://github.com/NOR4ENS/VeyloHand/blob/main/README.md"><span data-ru="Полная инструкция">Full guide</span><svg class="small" aria-hidden="true"><use href="#ext"/></svg></a></div>
     <div>
       <details id="phone"><summary data-ru="Как подключить телефон вместо веб-камеры?">Can I use my phone as a webcam?</summary><p><span data-ru="Установи">Install</span> <a href="https://iriun.com/">Iriun Webcam</a> <span data-ru="на ПК и телефон. Подключи их к одной сети Wi-Fi, открой оба приложения и разреши доступ к камере. Когда на ПК появится видео, обнови список камер в VeyloHand и выбери Iriun Webcam. VeyloHand использует телефон только как камеру.">on your PC and phone. Connect both to the same Wi-Fi, launch both apps and allow camera access. Once the PC shows video, refresh the VeyloHand camera list and select Iriun Webcam. The phone acts as a camera only.</span></p></details>
+      <details>
+        <summary data-ru="Почему рука в игре запаздывает?">Why does my virtual hand lag?</summary>
+        <p data-ru="Открой «Трекинг» → «Трекинг и оптика» → «Стабилизация». Сравни «Среднюю» и «Низкую» на одном движении. Низкая стабилизация быстрее реагирует на мелкие движения, но дрожание заметнее. Если запаздывает уже само видео, проверь освещение и подключение камеры.">Open Tracking → Tracking and lens → Stabilization. Repeat the same movement on Medium and Low. Low responds faster to small movements but can show more jitter. If the camera feed itself lags, check the lighting and the camera connection.</p>
+      </details>
+      <details id="depth">
+        <summary data-ru="Почему при повороте кисти рука уезжает вперёд или назад?">Why does my hand move forward or back when I turn my wrist?</summary>
+        <p data-ru="Одна камера оценивает расстояние по тому, как выглядит ладонь в кадре. Если повернуть кисть ребром, она станет уже, как при движении от камеры. Проверь объектив, выполни «Калибровку двух рук» и нажми V. Выбери «Слева» и медленно наклони кисть, не двигая запястьем. Если рука всё ещё смещается, выбери ракурс камеры, в котором видны запястье и основания пальцев, и повтори калибровку.">A webcam estimates distance from the shape and size of your palm in the frame. Turning it edge-on can make it look farther away. Check the lens setting, click Calibrate both hands and press V. Choose Left side and tilt your hand slowly with your wrist still. If it drifts, adjust the camera angle to show your wrist and knuckles, then recalibrate.</p>
+      </details>
       <details><summary data-ru="Чем отличаются Setup и Portable?">Setup or Portable?</summary><p data-ru="Setup добавляет ярлыки и деинсталлятор. Portable можно запустить без установки. Обе версии хранят настройки в AppData. Для виртуальных контроллеров обеим нужен драйвер VMT.">Setup adds shortcuts and an uninstaller. Portable runs without installation. Both save preferences in AppData and need the VMT driver for virtual controllers.</p></details>
       <details><summary data-ru="Почему Windows предупреждает о файле?">Why does Windows show a warning?</summary><p data-ru="У файлов нет цифровой подписи. Сверь результат Get-FileHash в PowerShell со строкой для своего файла в SHA256SUMS.txt из того же релиза. Совпадение подтверждает целостность файла, но не личность издателя.">The executables are unsigned. Compare the PowerShell Get-FileHash result with your file’s line in SHA256SUMS.txt from the same release. A match checks file integrity, but cannot verify the publisher.</p></details>
       <details>
@@ -128,6 +173,6 @@
     </div>
   </section>
 </main>
-<footer><div class="wrap"><a class="brand" href="#top"><img width="32" height="32" src="docs/icon.png" alt="">VeyloHand</a><span>Developed by Xypic</span><a href="https://github.com/NOR4ENS/VeyloHand/releases" data-ru="Все релизы">All releases</a><a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE">MIT License</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="#top"><img width="38" height="38" src="docs/site/mark.svg" alt="">VeyloHand</a><span data-ru="Автор — Xypic">By Xypic</span><a href="https://github.com/NOR4ENS/VeyloHand/releases" data-ru="Все релизы">All releases</a><a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE" data-ru="Лицензия MIT">MIT License</a></div></footer>
 </body>
 </html>

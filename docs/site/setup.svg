@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 400" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="field" x2="0" y2="1">
+      <stop stop-color="#e3dcff" stop-opacity=".55"/>
+      <stop offset=".38" stop-color="#ad92ff" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#7655fb" stop-opacity=".02"/>
+    </linearGradient>
+    <linearGradient id="case" x2=".13" y2="1">
+      <stop stop-color="#776c99"/>
+      <stop offset=".17" stop-color="#403455"/>
+      <stop offset=".9" stop-color="#1e1a35"/>
+      <stop offset="1" stop-color="#140e22"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".65" y2="1">
+      <stop stop-color="#867bce"/><stop offset=".38" stop-color="#302d69"/>
+      <stop offset=".74" stop-color="#110e29"/><stop offset="1" stop-color="#9b70f9"/>
+    </linearGradient>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".18"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#764bfd" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#764bfd" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r=".9" fill="#c3a7ff" opacity=".32"/>
+    </pattern>
+    <g id="hand">
+      <path d="M-24 76v-4c0-13-22-26-26-52l-6-38a9 9 0 1 1 18-3l6 28-4-60a10 10 0 1 1 20-1l3 52 1-69a10.5 10.5 0 1 1 21 0l1 66 4-55a10 10 0 1 1 20 2l-3 73 18-21c10-12 25 0 16 13L42 44C34 56 24 62 24 76" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="1.8"/>
+      <g stroke="currentColor" stroke-width="2">
+        <path d="M0 68-40 14-43 3-45-7-47-19M0 68 19 46 32 27 45 13 58 0M0 68 22 10 23-22 24-42 25-59M22 10 0 4-2-31-2-54-2-71M0 4-22 7-24-21-25-40-26-54M-22 7-40 14"/>
+      </g>
+      <path d="M0 68h.01M-40 14h.01M-43 3h.01M-45-7h.01M19 46h.01M32 27h.01M45 13h.01M22 10h.01M23-22h.01M24-42h.01M0 4h.01M-2-31h.01M-2-54h.01M-22 7h.01M-24-21h.01M-25-40h.01" stroke="currentColor" stroke-width="6"/>
+      <path d="M-47-19h.01M-26-54h.01M-2-71h.01M25-59h.01M58 0h.01" stroke="#fff" stroke-width="7"/>
+    </g>
+  </defs>
+  <ellipse cx="260" cy="213" rx="257" ry="180" fill="url(#halo)"/>
+  <path d="M260 72 20 343Q260 409 500 343Z" fill="url(#field)"/>
+  <path d="M260 72 20 343Q260 409 500 343Z" fill="url(#dots)"/>
+  <g stroke="#decfff" stroke-opacity=".53" stroke-width="1.5">
+    <path d="M20 343 260 72 500 343" stroke-dasharray="5 7"/>
+    <path d="M20 343Q260 409 500 343" stroke-opacity=".28"/>
+    <path d="M260 111V350" stroke-dasharray="2 8" stroke-opacity=".24"/>
+  </g>
+  <rect x="222" y="78" width="76" height="26" rx="7" fill="url(#case)" stroke="#b9a7ef"/>
+  <rect x="197" y="100" width="126" height="9" rx="4.5" fill="#51466f" stroke="#b9a7ef"/>
+  <rect x="164" y="28" width="192" height="64" rx="29" fill="url(#case)" stroke="#dbcaff" stroke-width="2"/>
+  <rect x="171" y="35" width="178" height="50" rx="24" fill="#110f21" stroke="#8d7eb1"/>
+  <path d="M189 44h142" stroke="url(#fade)" stroke-width="4"/>
+  <circle cx="260" cy="60" r="34" fill="url(#case)" stroke="#c1aaff" stroke-width="2"/>
+  <circle cx="260" cy="60" r="26" fill="#100b22" stroke="#564579" stroke-width="2"/>
+  <circle cx="260" cy="60" r="20" fill="url(#glass)" stroke="#a78cff"/>
+  <circle cx="260" cy="60" r="10" fill="#0e0921"/>
+  <circle cx="254" cy="53" r="5" fill="#f9ecff"/>
+  <circle cx="266" cy="67" r="2.5" fill="#bdb0ff"/>
+  <circle cx="201" cy="60" r="8" fill="#a3f6d8" opacity=".15"/>
+  <circle cx="201" cy="60" r="4" fill="#a3f6d8"/>
+  <path d="M312 60h.1M320 60h.1M328 60h.1" stroke="#8979a6" stroke-width="3.8"/>
+  <use href="#hand" color="#c4b4ff" transform="translate(171 252) rotate(-12) scale(1.12)"/>
+  <use href="#hand" color="#ffa99d" transform="translate(349 252) rotate(12) scale(-1.12 1.12)"/>
+</svg>

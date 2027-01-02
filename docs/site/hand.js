@@ -1,6 +1,7 @@
 (() => {
   const canvas = document.querySelector('.demo canvas');
   const c = canvas.getContext('2d');
+  if (!c) return;
   const button = document.getElementById('motion');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const tau = 2 * Math.PI,
@@ -182,14 +183,14 @@
       return [307 + (a * cr - d * sr) * k, 310 + (d * cr + a * sr) * k + 6 * sin(t * 1.2)];
     }
     // Calibration marks around the hand.
-    circle(300, 300, 228, '#62e2d124');
-    circle(300, 300, 172, '#62e2d117');
+    circle(300, 300, 228, '#c8b8ff38');
+    circle(300, 300, 172, '#baacff1c');
     for (let i = 0; i < 120; i++) {
       const a = (i * tau) / 120 + t * 0.03,
         len = i % 5 ? 4 : 10;
       stroke(
         [234, 234 + len].map((r) => [300 + r * cos(a), 300 + r * sin(a)]),
-        i % 5 ? '#7fffe02a' : '#7fffe067',
+        i % 5 ? '#d4c7ff3e' : '#e0cdff94',
       );
     }
     for (const dx of [-1, 1])
@@ -202,10 +203,10 @@
             [a, b],
             [a, b - dy * 18],
           ],
-          '#70ccbf80',
+          '#dccbffa3',
           1.4,
         );
-        for (let k = 1; k < 4; k++) circle(a, b - dy * (k * 9 + 26), 1, '#7fffe06b', true);
+        for (let k = 1; k < 4; k++) circle(a, b - dy * (k * 9 + 26), 1, '#d4bcff99', true);
       }
     const hand = pose(t, project);
     nodes = hand.map(project);
@@ -222,6 +223,11 @@
 
     // Draw the translucent sections of a tapered hand and their longitudinal seams.
     c.globalCompositeOperation = 'lighter';
+    // The lattice shifts from cool blue at the wrist to pink at the fingertips.
+    const mesh = c.createLinearGradient(250, 530, 398, 63);
+    mesh.addColorStop(0, '#7096ff');
+    mesh.addColorStop(0.52, '#ae8dff');
+    mesh.addColorStop(1, '#ffa2d5');
     function skin(path, segments) {
       const rails = Array.from({ length: segments }, () => []);
       for (let i = 1; i < path.length; i++) {
@@ -249,15 +255,20 @@
             ring.push(p);
             rails[j].push(p);
             if (j % 2 === 0) {
-              c.fillStyle = 'rgba(92,255,228,' + 0.45 * alpha + ')';
+              c.fillStyle = 'rgba(225,215,255,' + 0.48 * alpha + ')';
               c.fillRect(p[0] - 0.65, p[1] - 0.65, 1.3, 1.3);
             }
           }
-          stroke(ring, 'rgba(22,180,167,' + 0.3 * alpha + ')', 0.85, true);
+          c.globalAlpha = 0.37 * alpha;
+          stroke(ring, mesh, 0.85, true);
+          c.globalAlpha = 1;
         }
       }
-      for (let i = 0; i < segments; i++)
-        stroke(rails[i], i % 4 ? '#19baa329' : '#48f5d960', i % 4 ? 0.65 : 1);
+      for (let i = 0; i < segments; i++) {
+        c.globalAlpha = i % 4 ? 0.22 : 0.48;
+        stroke(rails[i], mesh, i % 4 ? 0.65 : 1);
+      }
+      c.globalAlpha = 1;
     }
     skin(
       [
@@ -306,28 +317,28 @@
     c.lineCap = 'round';
     for (const chain of bones) {
       const line = chain.map((i) => nodes[i]);
-      stroke(line, '#1cc7b523', 8);
-      stroke(line, '#6cffe9b5', 2.2);
-      stroke(line, '#ccfff9', 0.7);
+      stroke(line, '#a68aff40', 8);
+      stroke(line, '#d8c2ffca', 2.2);
+      stroke(line, '#fff9ff', 0.7);
     }
     for (const [i, [a, b]] of nodes.entries()) {
       const tip = i > 0 && !(i % 4);
       const radius = tip ? 6 : 4.5;
       const light = c.createRadialGradient(a, b, 0, a, b, 26);
-      light.addColorStop(0, '#52ffe9c0');
-      light.addColorStop(0.3, '#31f5d352');
-      light.addColorStop(1, '#26ffcd00');
+      light.addColorStop(0, '#d7b3ffc9');
+      light.addColorStop(0.3, '#a978ff64');
+      light.addColorStop(1, '#9975ff00');
       circle(a, b, 26, light, true);
-      circle(a, b, radius, '#befff6', true);
-      circle(a, b, radius + 3, '#6bffe6ad', false, 1.1);
-      if (tip) circle(a, b, 14 + 2 * sin(t * 2 + i), '#63ffe15c');
+      circle(a, b, radius, '#fff8ff', true);
+      circle(a, b, radius + 3, '#ead4ffcc', false, 1.1);
+      if (tip) circle(a, b, 14 + 2 * sin(t * 2 + i), '#ffc2efa3');
     }
     c.globalCompositeOperation = 'source-over';
     const selected = drag?.index || focus || hover;
     if (selected) {
       const [u, v] = nodes[selected];
-      circle(u, v, drag ? 19 : 16, '#082e2bb0', false, 4);
-      circle(u, v, drag ? 19 : 16, drag ? '#ffffff' : '#66ffec', false, 1.8);
+      circle(u, v, drag ? 19 : 16, '#211642bd', false, 4);
+      circle(u, v, drag ? 19 : 16, drag ? '#ffffff' : '#ffceea', false, 1.8);
     }
   }
   function frame(now) {
@@ -519,7 +530,7 @@
   }
   changePose();
 
-  button.hidden = false;
+  demo.querySelector('figcaption').hidden = false;
   button.onclick = () => {
     paused = !paused;
     sync();

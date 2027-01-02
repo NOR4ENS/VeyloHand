@@ -3,35 +3,75 @@
   const translations = [...document.querySelectorAll('[data-ru]')].map((el) => [el, el.textContent]);
   const languages = document.querySelectorAll('.langs button');
   const repo = 'https://github.com/NOR4ENS/VeyloHand';
-  let preview = 'pose';
-  const previews = document.querySelectorAll('[data-preview]');
-  function showPreview() {
+  const previews = [...document.querySelectorAll('[data-preview]')];
+  const image = $('.preview img');
+  const viewer = $('dialog');
+  const large = $('dialog img');
+  const descriptions = {
+    pose: ['VR view with two 3D hands', 'Две 3D-кисти в режиме «Вид в VR»'],
+    app: ['Camera view with hand landmarks', 'Метки суставов на изображении с камеры'],
+    physics: ['Knockdown physics test in VR view', 'Тестовая сцена «Сбить башню» в режиме «Вид в VR»'],
+    colors: ['Customizing the interface and hand colors', 'Настройка цветов интерфейса и маркеров рук'],
+  };
+  let current = 0;
+
+  function showPreview(index) {
+    current = (index + previews.length) % previews.length;
     const lang = document.documentElement.lang;
-    const ru = lang === 'ru';
-    const image = $('.preview img');
-    const src = 'docs/site/' + preview + '-' + lang + '.png';
+    const preview = previews[current].dataset.preview;
+    const dir = preview === 'app' ? 'docs/' : 'docs/site/';
+    const src = dir + preview + '-' + lang + '.png';
     if (image.getAttribute('src') !== src) $('.preview a').href = image.src = src;
-    image.alt = preview === 'pose'
-      ? (ru ? 'Вид в VR в VeyloHand 1.6.6 на демоданных' : 'VeyloHand 1.6.6 VR view with sample data')
-      : (ru ? 'Настройка цветов в VeyloHand 1.6.6' : 'VeyloHand 1.6.6 color editor');
+    image.alt = 'VeyloHand — ' + descriptions[preview][lang === 'ru' ? 1 : 0];
     for (const button of previews) {
       const active = button.dataset.preview === preview;
       button.setAttribute('aria-pressed', String(active));
       $('#caption-' + button.dataset.preview).hidden = !active;
     }
+    if (viewer.open) {
+      $('#shot-name').textContent = previews[current].textContent;
+      $('.original').href = image.src;
+      large.alt = image.alt;
+      large.src = image.src;
+    }
   }
-  for (const button of previews) button.onclick = () => {
-    preview = button.dataset.preview;
-    showPreview();
-  };
+
+  previews.forEach((button, i) => (button.onclick = () => showPreview(i)));
   $('.preview-switch').hidden = false;
+  $('.preview a').onclick = (e) => {
+    if (!viewer.showModal || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    viewer.showModal();
+    showPreview(current);
+  };
+  $('.prev').onclick = () => showPreview(current - 1);
+  $('.next').onclick = () => showPreview(current + 1);
+  $('.close').onclick = () => viewer.close();
+  viewer.addEventListener('click', (e) => {
+    if (e.target === viewer) viewer.close();
+  });
+  viewer.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') showPreview(current - 1);
+    if (e.key === 'ArrowRight') showPreview(current + 1);
+  });
+
   function translate(lang) {
     const ru = lang === 'ru';
     document.documentElement.lang = lang;
     document.title = 'VeyloHand — ' + (ru ? 'Трекинг рук для SteamVR' : 'Webcam hand tracking for SteamVR');
     for (const [el, en] of translations) el.textContent = ru ? el.dataset.ru : en;
     for (const btn of languages) btn.setAttribute('aria-pressed', btn.lang === lang);
-    showPreview();
+    for (const [name, en, russian] of [
+      ['original', 'Open full-size image in a new tab', 'Открыть оригинал в новой вкладке'],
+      ['prev', 'Previous screenshot', 'Предыдущий снимок'],
+      ['next', 'Next screenshot', 'Следующий снимок'],
+      ['close', 'Close', 'Закрыть'],
+    ]) {
+      const el = $('.' + name);
+      el.title = ru ? russian : en;
+      el.setAttribute('aria-label', el.title);
+    }
+    showPreview(current);
     $('.doc').href = repo + '/blob/main/README' + (ru ? '.ru' : '') + '.md';
     document.dispatchEvent(new Event('translated'));
   }
@@ -54,11 +94,13 @@
         history.replaceState(null, '', url);
       }
     };
-  const phone = $('#phone');
-  if (location.hash === '#phone') phone.open = true;
-  $('a[href="#phone"]').onclick = () => {
-    phone.open = true;
-  };
+  function revealAnswer() {
+    const answer = document.getElementById(location.hash.slice(1));
+    if (answer?.matches('details')) answer.open = true;
+  }
+  revealAnswer();
+  window.addEventListener('hashchange', revealAnswer);
+  $('a[href="#phone"]').onclick = () => { $('#phone').open = true; };
   if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries)
@@ -68,7 +110,7 @@
         }
     });
     document
-      .querySelectorAll('article, li, .preview, .kicker, details')
+      .querySelectorAll('.moves article, li, .diagram')
       .forEach((el) => observer.observe(el));
   }
 
