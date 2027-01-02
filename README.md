@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/icon.png" width="96" alt="VeyloHand"></p>
 <h1 align="center">VeyloHand</h1>
 <p align="center">Use your webcam to control virtual hands in SteamVR.</p>
-<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.6.1 · MIT</p>
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.6.2 · MIT</p>
 
 VeyloHand turns a webcam feed into two virtual controllers via [Virtual Motion Tracker (VMT)](https://github.com/gpsnmeajp/VirtualMotionTracker/releases/tag/v0.15). Move individual fingers in **HANDS**, aim at menus in **WAND**, and walk or turn with gestures, a keyboard or a gamepad. Depth is estimated from a single camera. Good lighting and a clear view of both palms help.
 
@@ -9,18 +9,18 @@ VeyloHand turns a webcam feed into two virtual controllers via [Virtual Motion T
 
 ## Choose one Windows download
 
-The [website](https://nor4ens.github.io/VeyloHand/?lang=en) and [GitHub Releases](https://github.com/NOR4ENS/VeyloHand/releases/latest) link to the latest published version. The file names below are for the 1.6.1 build.
+The [website](https://nor4ens.github.io/VeyloHand/?lang=en) and [GitHub Releases](https://github.com/NOR4ENS/VeyloHand/releases/latest) link to the latest published version. The file names below are for the 1.6.2 build.
 
 | File | Use it for |
 | --- | --- |
-| [`VeyloHand-1.6.1-Setup-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.1/VeyloHand-1.6.1-Setup-x64.exe) | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
-| [`VeyloHand-1.6.1-Portable-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.1/VeyloHand-1.6.1-Portable-x64.exe) | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
-| [`SHA256SUMS.txt`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.1/SHA256SUMS.txt) | Check each downloaded EXE against its corresponding line. |
+| [`VeyloHand-1.6.2-Setup-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.2/VeyloHand-1.6.2-Setup-x64.exe) | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
+| [`VeyloHand-1.6.2-Portable-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.2/VeyloHand-1.6.2-Portable-x64.exe) | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
+| [`SHA256SUMS.txt`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.6.2/SHA256SUMS.txt) | Check each downloaded EXE against its corresponding line. |
 
 **These builds are unsigned.** Windows may show an unknown publisher warning. A matching SHA-256 checks the file against the manifest. It does not authenticate the publisher. Run this in PowerShell in your download folder and compare the full hash for your file.
 
 ~~~powershell
-Get-FileHash .\VeyloHand-1.6.1-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
+Get-FileHash .\VeyloHand-1.6.2-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
 Get-Content .\SHA256SUMS.txt
 ~~~
 
@@ -37,10 +37,15 @@ Get-Content .\SHA256SUMS.txt
 
 Press **V** or click **VR view**. In HANDS, switch between **3D hands** and **Skeleton** below the scene. The app remembers your choice. Match the cuff or skeleton to the colored dot beside each hand name. WAND shows the pointing ray instead. Games may use different hand models and offsets.
 
-For a desk camera, the default **Mirror** view keeps your left hand on the left and brings it closer on screen as you reach toward the lens. This moves your hand forward in SteamVR. If you need to reverse that movement in the game, turn on **Tracking → Camera → Invert depth**. This reverses depth in the preview and SteamVR without changing the calibrated center. Changing the camera mount resets inversion.
+For a desk camera, the default **Mirror** view keeps your left hand on the left and brings it closer on screen as you reach toward the lens. This moves your hand forward in SteamVR. If you need to reverse that movement in the game, turn on **Tracking → Camera → Invert depth**. This reverses depth in the preview and SteamVR without changing the calibrated center. Changing the camera mount resets **Invert depth**.
 
-A headset camera starts in **Back** view, looking in the same direction as the player. **Front** reverses the sides on screen. Select **Left side** or **Right side** to check the transition from an upright palm to a flat hand. Select **Top** to check reach. Drag the background to rotate the view freely. Changing the view leaves the game pose alone. If your hand snaps upright near the edge of the frame, check the lens selection and keep your wrist and fingertips in view.
+A headset camera starts in **Back** view, looking in the same direction as the player. **Front** reverses the sides on screen. Drag the background to rotate the view freely. Changing the view leaves the game pose alone. If your hand snaps upright near the edge of the frame, check the lens selection and keep your wrist and fingertips in view.
 
+**Wrist tilt and turn.** Version 1.6.2 reverses forward and backward tilt and rotation around the vertical axis by default. This applies to both hands in HANDS and WAND in the preview and SteamVR. Reach, calibration and rotation in the plane of the screen stay the same.
+
+To use the directions from 1.6.1, turn off **Tracking → Camera → Reverse wrist tilt and turn**. The app remembers your choice across restarts and camera mount changes. **Desk defaults** turns the switch back on.
+
+- In HANDS, select **Left side** or **Right side**. Start with your fingers pointing up, then tilt your hand until it lies flat. Switch to **Top** and turn your hand sideways with your thumb pointing toward you. Check that the virtual thumb points toward the bottom of the screen.
 - Select **Back** and move your hand to the right. If it moves left, check the camera mount. If your camera or its app mirrors the feed, enable **Camera feed is mirrored** under **Tracking → Tracking and lens** and recalibrate. **Mirror camera view** (**M**) only changes the camera display.
 - Raise your right hand. If it moves in the correct direction but consistently matches the **Left hand** color, toggle **Controls → Swap hands**.
 - Reach toward a desk camera or away from a headset camera to move forward in VR. With a connected headset, **Auto** follows its position for a desk camera and both its position and rotation for a mounted camera. **Room** uses a fixed origin. Auto also uses Room when the headset is disconnected.
@@ -64,7 +69,7 @@ Click **Reset direction** to clear the correction. Repeat the measurement after 
 ### Check a recording without a camera or SteamVR
 
 1. Under **Tracking → Camera**, click **Check a video** and select a local MP4 (H.264) or WebM. This stops live tracking. The app processes the video on this PC and sends no poses or button presses from it to VMT.
-2. Compare the video and **VR view** side by side. Video review has all six views, a choice of 3D hands or a skeleton in HANDS, and its own depth inversion switch. Cubes are only available in the main window. Slow playback to **0.5×** or **0.25×**, or press **Pause** and use **−0.1 / +0.1** to step in tenths of a second.
+2. Compare the video and **VR view** side by side. Video review has all six views, a choice of 3D hands or a skeleton in HANDS, and separate switches for **Invert depth** and **Reverse wrist tilt and turn**. Cubes are only available in the main window. Slow playback to **0.5×** or **0.25×**, or press **Pause** and use **−0.1 / +0.1** to step in tenths of a second.
 3. Try a different mount, lens or controller mode. Select **Swap hands** if the hands are reversed. In HANDS you can also change each wrist angle. Use **Mirrored input** if the recording itself is mirrored. After changing the mount, lens or input mirroring, pause on a comfortable pose with visible hands and click **Center this video**.
 4. **Restore** returns to the settings and center in use when you opened the video. Changes apply only to this clip. Close it with **Esc** or **×**, then click **Start tracking** to resume the camera.
 
@@ -117,13 +122,13 @@ npm run build
 
 **GitHub Actions** — choose **Actions → Build VeyloHand for Windows → Run workflow** for a test build. Download both executables and the manifest from **Artifacts**. Manual runs leave releases unchanged.
 
-Pushing a stable version tag such as `v1.6.1` starts a public release. The tag must match `package.json` and have a corresponding [release notes file](docs/releases/v1.6.1.md). The workflow tests the app, builds and launches Portable, checks both hashes, then publishes the two EXEs and `SHA256SUMS.txt`.
+Pushing a stable version tag such as `v1.6.2` starts a public release. The tag must match `package.json` and have a corresponding [release notes file](docs/releases/v1.6.2.md). The workflow tests the app, builds and launches Portable, checks both hashes, then publishes the two EXEs and `SHA256SUMS.txt`.
 
 ### Optional web installer
 
 Setup works offline. The web installer is under 1 MiB and downloads about 106 MiB from a public GitHub release during installation.
 
-In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.6.1` in the same repository, preserving their names — `VeyloHand-1.6.1-WebSetup-x64.exe`, `veylohand-1.6.1-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
+In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.6.2` in the same repository, preserving their names — `VeyloHand-1.6.2-WebSetup-x64.exe`, `veylohand-1.6.2-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
 
 ## License
 
