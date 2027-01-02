@@ -84,9 +84,7 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t) {
   sky.addColorStop(1, '#07111e');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, 1280, 720);
-  ctx.font = '500 19px "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#a1bbd2';
   for (let i = -8; i <= 8; i++) {
     path([floor(i / 10, -1.1), floor(i / 10, -0.04)], i ? '#264256' : '#407188', 1.5);
   }
@@ -94,7 +92,6 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t) {
     const z = -i / 10;
     const y = floor(0, z)[1];
     path([[100, y], [1180, y]], i % 2 ? '#213b50' : '#32526b', 1.5);
-    if (!(i % 2)) ctx.fillText(t('depthCm', { n: i * 10 }), 54, y + 6);
   }
   ctx.fillStyle = '#b4d3e6';
   ctx.font = '600 21px "Segoe UI", sans-serif';
@@ -132,23 +129,16 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t) {
       dot([x, y], 6, color, ink);
     }
     // Keep the marker in view even if the palm is outside the preview.
-    const tx = clamp(x, 78, 1202);
+    const tx = clamp(x, 30, 1250);
     let ty = clamp(Math.max(y + 95, ground[1] + 36), 65, 644);
-    if (previousLabel && Math.abs(previousLabel.x - tx) < 140 && Math.abs(previousLabel.y - ty) < 45) {
+    if (previousLabel && Math.abs(previousLabel.x - tx) < 45 && Math.abs(previousLabel.y - ty) < 45) {
       ty = previousLabel.y + (previousLabel.y > 596 ? -48 : 48);
     }
     previousLabel = { x: tx, y: ty };
-    const label = t(hand.label.toLowerCase()) + '  ·  ' + t('depthCm', { n: Math.round(-100 * center[2]) });
-    ctx.beginPath();
-    ctx.roundRect(tx - 68, ty - 20, 136, 40, 20);
-    ctx.fillStyle = ink;
-    ctx.fill();
-    ctx.strokeStyle = color + '88';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    dot([tx, ty], 20, ink, color + '88');
     ctx.fillStyle = color;
     ctx.font = '600 21px "Segoe UI", sans-serif';
-    ctx.fillText(label, tx, ty + 7);
+    ctx.fillText(t(hand.label.toLowerCase()), tx, ty + 7);
   }
   ctx.restore();
 }

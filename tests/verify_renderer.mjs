@@ -47,8 +47,10 @@ const dom = new Map();
 let now = 1000, stick = 0, stopped = 0, result = { landmarks: [] };
 let cameraDraws = 0, poseDraws = 0;
 const detectorRequests = [];
+const previewText = [];
 const ctx = new Proxy({
   measureText: () => ({ width: 100 }),
+  fillText(text) { previewText.push(text); },
   drawImage() { cameraDraws++; },
   createRadialGradient() { poseDraws++; return { addColorStop: noop }; },
 }, { get: (o, k) => o[k] ?? noop });
@@ -130,7 +132,7 @@ assert.equal(events.at(-1)[1].locale, 'en');
 assert.equal(events.at(-1)[1].theme, 'forest');
 assert.equal(stopped, 0);
 assert.ok(api.running());
-const frame = async ms => { now += ms; await api.frame(); };
+const frame = async ms => { previewText.length = 0; now += ms; await api.frame(); };
 const world = Array.from({ length: 21 }, (_, i) => ({ x: 0.018 * (Math.floor((i - 1) / 4) - 2), y: -0.07 - (i % 4) * 0.01, z: 0 }));
 world[0] = { x: 0, y: 0, z: 0 };
 result = { landmarks: [world.map(p => ({ x: p.x + 0.5, y: p.y + 0.5, z: 0 }))], worldLandmarks: [world],
@@ -336,13 +338,18 @@ await frame(40);
 assert.equal(poseDraws, 1);
 assert.equal(cameraDraws - copies, 1);
 assert.equal(dom.get('chkMirror').disabled, true);
-assert.match(dom.get('leftReadout').textContent, /Left · \d+ cm/);
-assert.match(dom.get('rightReadout').textContent, /Right · —/);
+assert.equal(dom.get('leftReadout').textContent, 'Left hand');
+assert.equal(dom.get('rightReadout').textContent, 'Right hand');
+assert.equal(dom.get('leftReadout').classList['is-visible'], true);
+assert.equal(dom.get('rightReadout').classList['is-visible'], false);
+assert.ok(previewText.includes('L'));
+assert.doesNotMatch(previewText.join(' '), /\d+\s*(?:cm|см)/i);
 key('KeyV');
 await frame(40);
 assert.equal(poseDraws, 1);
 assert.equal(cameraDraws - copies, 3);
 assert.equal(dom.get('chkMirror').disabled, false);
+assert.deepEqual(previewText, ['L · GRIP']);
 dom.get('minusRollLeft').click();
 dom.get('plusRollRight').click();
 assert.equal(api.settings.rollLeft, -90);
@@ -375,8 +382,17 @@ assert.equal(events.filter(e => e[0] === 'saveSettings').at(-1)[1].spanLeft, api
 assert.equal(dom.get('centerProgress').hidden, true);
 assert.equal(dom.get('btnCalibrate').disabled, false);
 select('languageSelect', 'ru');
-assert.match(dom.get('leftReadout').textContent, /Левая · \d+ см/);
+assert.equal(dom.get('leftReadout').textContent, 'Левая рука');
+assert.equal(dom.get('rightReadout').textContent, 'Правая рука');
+assert.equal(dom.get('rightReadout').classList['is-visible'], true);
 assert.match(dom.get('calibrationStatus').textContent, /установлен/);
+await frame(40);
+assert.deepEqual(previewText.sort(), ['Л · GRIP', 'П · GRIP']);
+key('KeyV');
+await frame(40);
+assert.ok(previewText.includes('Л') && previewText.includes('П'));
+assert.doesNotMatch(previewText.join(' '), /\d+\s*(?:cm|см)/i);
+key('KeyV');
 select('languageSelect', 'en');
 dom.get('btnAutoCenter').click();
 key('KeyW');
@@ -388,7 +404,9 @@ malformed.landmarks[0][8] = null;
 result = malformed;
 await frame(40);
 assert.ok(api.running());
-assert.match(dom.get('leftReadout').textContent, /—/);
+assert.equal(dom.get('leftReadout').textContent, 'Left hand');
+assert.equal(dom.get('leftReadout').classList['is-visible'], false);
+assert.equal(dom.get('rightReadout').classList['is-visible'], false);
 console.log('TEST_RENDERER_GUIDED_CENTER_OK');
 const goodCamera = mediaDevices.getUserMedia;
 mediaDevices.getUserMedia = async () => { throw new Error('Camera unavailable'); };

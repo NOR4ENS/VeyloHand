@@ -189,8 +189,8 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
       }
       sourceCtx.drawImage(displayed, 0, 0, source.width, source.height);
       sourceCtx.restore();
-      for (const { hand, imgPts, smoothPos, gestures } of hands) {
-        drawHandOverlay(sourceCtx, imgPts, hand, smoothPos, hand.lastCurls,
+      for (const { hand, imgPts, gestures } of hands) {
+        drawHandOverlay(sourceCtx, imgPts, hand, hand.lastCurls,
           gestures.palmConfident, source.width, source.height, s);
       }
       drawPoseView(poseCtx, hands.map(h => h.hand), s.controlMode, attachToHmd, colors, t);

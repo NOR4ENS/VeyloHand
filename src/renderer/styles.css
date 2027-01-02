@@ -245,8 +245,8 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
   background: var(--accent-soft);
   color: var(--accent);
 }
-.hand-readouts { gap: 18px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.hand-readout { min-width: 96px; color: var(--secondary); }
+.hand-readouts { gap: 18px; font-size: 12px; font-weight: 600; }
+.hand-readout { color: var(--secondary); }
 .hand-readout::before {
   content: ''; width: 8px; height: 8px; border-radius: 50%;
   border: 1px solid var(--strong-line); background: var(--field);
@@ -595,7 +595,6 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
 }
 @container (max-width: 540px) {
   .hand-readouts { gap: 10px; }
-  .hand-readout { min-width: 0; }
   .view-modes button { padding-inline: 9px; }
   .quick-bar { grid-template-columns: 1fr auto; }
   #btnToggleRun { grid-column: 1 / -1; }

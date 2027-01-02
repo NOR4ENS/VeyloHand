@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/icon.png" width="96" alt="VeyloHand"></p>
 <h1 align="center">VeyloHand</h1>
 <p align="center">Use your webcam to control virtual hands in SteamVR.</p>
-<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.4.0 · MIT</p>
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> &nbsp; | &nbsp; Windows x64 · 1.4.1 · MIT</p>
 
 VeyloHand turns a webcam feed into two virtual controllers via [Virtual Motion Tracker (VMT)](https://github.com/gpsnmeajp/VirtualMotionTracker/releases/tag/v0.15). Move individual fingers in **HANDS**, aim at menus in **WAND**, and walk or turn with gestures, a keyboard or a gamepad. Depth is estimated from a single camera. Good lighting and a clear view of both palms help.
 
@@ -9,18 +9,18 @@ VeyloHand turns a webcam feed into two virtual controllers via [Virtual Motion T
 
 ## Choose one Windows download
 
-The [website](https://nor4ens.github.io/VeyloHand/?lang=en) and [GitHub Releases](https://github.com/NOR4ENS/VeyloHand/releases/latest) link to the latest published version. The file names below are for the 1.4.0 build.
+The [website](https://nor4ens.github.io/VeyloHand/?lang=en) and [GitHub Releases](https://github.com/NOR4ENS/VeyloHand/releases/latest) link to the latest published version. The file names below are for the 1.4.1 build.
 
 | File | Use it for |
 | --- | --- |
-| [`VeyloHand-1.4.0-Setup-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/VeyloHand-1.4.0-Setup-x64.exe) | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
-| [`VeyloHand-1.4.0-Portable-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/VeyloHand-1.4.0-Portable-x64.exe) | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
-| [`SHA256SUMS.txt`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/SHA256SUMS.txt) | Check each downloaded EXE against its corresponding line. |
+| [`VeyloHand-1.4.1-Setup-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.1/VeyloHand-1.4.1-Setup-x64.exe) | Regular use. Choose English or Russian and an installation directory. Adds Start menu and desktop shortcuts. |
+| [`VeyloHand-1.4.1-Portable-x64.exe`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.1/VeyloHand-1.4.1-Portable-x64.exe) | Try the app without installation. It extracts to a temporary folder on each launch. Preferences still live in AppData. |
+| [`SHA256SUMS.txt`](https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.1/SHA256SUMS.txt) | Check each downloaded EXE against its corresponding line. |
 
 **These builds are unsigned.** Windows may show an unknown publisher warning. A matching SHA-256 checks the file against the manifest. It does not authenticate the publisher. Run this in PowerShell in your download folder and compare the full hash for your file.
 
 ~~~powershell
-Get-FileHash .\VeyloHand-1.4.0-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
+Get-FileHash .\VeyloHand-1.4.1-*-x64.exe -Algorithm SHA256 | Format-List Path, Hash
 Get-Content .\SHA256SUMS.txt
 ~~~
 
@@ -35,7 +35,7 @@ Get-Content .\SHA256SUMS.txt
 
 ### Check movement
 
-Press **V** or click **VR view** to see the controller poses from the player’s perspective, even without SteamVR. The numbers show estimated forward reach in centimeters. They increase when you reach forward. In HANDS the fingers illustrate the five curl values. In WAND the line shows the pointing direction. Games may apply their own hand models and offsets.
+Press **V** or click **VR view** to see the controller poses from the player’s perspective, even without SteamVR. The colored dots above the preview show which hands are visible. Follow the **L** and **R** markers to identify the hands. As you reach forward, the dots on the grid move toward the **Forward** arrow. In HANDS the fingers illustrate the five curl values. In WAND the line shows the pointing direction. Games may apply their own hand models and offsets.
 
 - Move your hand to the right. If it goes left in **VR view**, check the camera mount first. If the camera or its app already mirrors the feed, enable **Camera feed is mirrored** under **Tracking → Tracking and lens** and recalibrate. **Mirror preview** (**M**) only changes the camera display.
 - Raise your right hand and look for **R**. If movement is correct but the labels are consistently reversed, check **Controls → Swap hands**.
@@ -104,13 +104,13 @@ npm run build
 
 **GitHub Actions** — choose **Actions → Build VeyloHand for Windows → Run workflow** for a test build. Download both executables and the manifest from **Artifacts**. Manual runs leave releases unchanged.
 
-Pushing a stable version tag such as `v1.4.0` starts a public release. The tag must match `package.json` and have a corresponding [release notes file](docs/releases/v1.4.0.md). The workflow tests the app, builds and launches Portable, checks both hashes, then publishes the two EXEs and `SHA256SUMS.txt`.
+Pushing a stable version tag such as `v1.4.1` starts a public release. The tag must match `package.json` and have a corresponding [release notes file](docs/releases/v1.4.1.md). The workflow tests the app, builds and launches Portable, checks both hashes, then publishes the two EXEs and `SHA256SUMS.txt`.
 
 ### Optional web installer
 
 Setup works offline. The web installer is under 1 MiB and downloads about 106 MiB from a public GitHub release during installation.
 
-In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.4.0` in the same repository, preserving their names — `VeyloHand-1.4.0-WebSetup-x64.exe`, `veylohand-1.4.0-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
+In the manual workflow, select **Build the web installer for GitHub Releases**. Extract **VeyloHand-Web-x64** from **Artifacts**. Attach all three files from that run to a public release tagged `v1.4.1` in the same repository, preserving their names — `VeyloHand-1.4.1-WebSetup-x64.exe`, `veylohand-1.4.1-x64.nsis.7z` and `Web-SHA256SUMS.txt`. Users only need the WebSetup EXE. It verifies the package SHA-512 before extraction.
 
 ## License
 

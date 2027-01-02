@@ -12,7 +12,7 @@
     const src = 'docs/site/' + preview + '-' + lang + '.png';
     if (image.getAttribute('src') !== src) $('.preview a').href = image.src = src;
     image.alt = preview === 'pose'
-      ? (ru ? 'Вид в VR в VeyloHand 1.4.0 на демоданных' : 'VeyloHand 1.4.0 VR view with sample data')
+      ? (ru ? 'Вид в VR в VeyloHand 1.4.1 на демоданных' : 'VeyloHand 1.4.1 VR view with sample data')
       : (ru ? 'Настройка цветов в VeyloHand 1.3.0' : 'VeyloHand 1.3.0 color editor');
     for (const button of previews) {
       const active = button.dataset.preview === preview;

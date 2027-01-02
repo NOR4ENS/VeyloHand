@@ -30,15 +30,15 @@
 <main>
   <div class="hero wrap">
     <div class="copy">
-      <a class="release" href="https://github.com/NOR4ENS/VeyloHand/releases/tag/v1.4.0"><i></i><span id="version">v1.4.0</span><span data-ru="О релизе">Release notes</span><svg class="small"><use href="#ext"/></svg></a>
+      <a class="release" href="https://github.com/NOR4ENS/VeyloHand/releases/tag/v1.4.1"><i></i><span id="version">v1.4.1</span><span data-ru="О релизе">Release notes</span><svg class="small"><use href="#ext"/></svg></a>
       <h1>Veylo<span>Hand</span></h1>
       <h2 data-ru="Трекинг рук для SteamVR">Hand tracking for SteamVR</h2>
       <p data-ru="Управляй двумя виртуальными контроллерами через обычную веб-камеру. Бери предметы, нажимай на спуск и перемещайся с помощью жестов.">Turn one webcam into two virtual controllers. Grab objects, pull the trigger and move through VR with your hands.</p>
       <div class="actions">
-        <a class="button primary" id="installer" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/VeyloHand-1.4.0-Setup-x64.exe"><svg><use href="#download"/></svg><span data-ru="Скачать Setup">Download Setup</span></a>
-        <a class="button" id="portable" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/VeyloHand-1.4.0-Portable-x64.exe"><svg><use href="#box"/></svg>Portable</a>
+        <a class="button primary" id="installer" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.1/VeyloHand-1.4.1-Setup-x64.exe"><svg><use href="#download"/></svg><span data-ru="Скачать Setup">Download Setup</span></a>
+        <a class="button" id="portable" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.1/VeyloHand-1.4.1-Portable-x64.exe"><svg><use href="#box"/></svg>Portable</a>
       </div>
-      <div class="meta"><svg><use href="#win"/></svg>Windows x64 <b>·</b> <span data-ru="Бесплатно">Free</span> <b>·</b> <a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE">MIT</a> <b>·</b> <a id="checksums" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.0/SHA256SUMS.txt">SHA-256</a></div>
+      <div class="meta"><svg><use href="#win"/></svg>Windows x64 <b>·</b> <span data-ru="Бесплатно">Free</span> <b>·</b> <a href="https://github.com/NOR4ENS/VeyloHand/blob/main/LICENSE">MIT</a> <b>·</b> <a id="checksums" href="https://github.com/NOR4ENS/VeyloHand/releases/download/v1.4.1/SHA256SUMS.txt">SHA-256</a></div>
     </div>
     <figure class="demo">
       <div class="grid"></div>
@@ -67,11 +67,11 @@
         <button type="button" data-preview="pose" aria-pressed="true" data-ru="Вид в VR · 1.4">VR view · 1.4</button>
         <button type="button" data-preview="colors" aria-pressed="false" data-ru="Цвета">Colors</button>
       </div>
-      <a href="docs/site/pose-en.png" target="_blank" rel="noopener"><img width="1320" height="800" src="docs/site/pose-en.png" loading="lazy" alt="VeyloHand 1.4.0 VR view with sample data"></a>
+      <a href="docs/site/pose-en.png" target="_blank" rel="noopener"><img width="1320" height="800" src="docs/site/pose-en.png" loading="lazy" alt="VeyloHand 1.4.1 VR view with sample data"></a>
       <figcaption>
       <div id="caption-pose">
         <strong data-ru="Проверка рук до запуска игры">Check your hands before playing</strong>
-        <p data-ru="Нажми «Калибровка двух рук» и на секунду замри. Клавишей V открой «Вид в VR». Если камера на столе, потянись к объективу. Расстояние в сантиметрах должно расти. Глубина по одной камере определяется приблизительно, пальцы показаны схематично.">Click Calibrate both hands and hold still for a second. Press V for VR view. With a desk camera, reach toward the lens and watch the distance in centimeters increase. Depth from one camera is an estimate. Finger poses are approximate.</p>
+        <p data-ru="Нажми «Калибровка двух рук» и на секунду замри. Клавишей V открой «Вид в VR». Если камера на столе, потянись к объективу. Точки на сетке должны двигаться к стрелке «Вперёд». Глубина по одной камере определяется приблизительно, пальцы показаны схематично.">Click Calibrate both hands and hold still for a second. Press V for VR view. With a desk camera, reach toward the lens. The dots on the grid should move toward the Forward arrow. Depth from one camera is an estimate. Finger poses are approximate.</p>
       </div>
       <div id="caption-colors" hidden>
         <strong data-ru="Своя палитра">Custom palette</strong>
@@ -98,19 +98,19 @@
       <details><summary data-ru="Почему Windows предупреждает о файле?">Why does Windows show a warning?</summary><p data-ru="У файлов нет цифровой подписи. Сверь результат Get-FileHash в PowerShell со строкой для своего файла в SHA256SUMS.txt из того же релиза. Совпадение подтверждает целостность файла, но не личность издателя.">The executables are unsigned. Compare the PowerShell Get-FileHash result with your file’s line in SHA256SUMS.txt from the same release. A match checks file integrity, but cannot verify the publisher.</p></details>
       <details>
         <summary data-ru="Как проверить трекинг на записи?">How can I check tracking on a recording?</summary>
-        <p data-ru="В версии 1.4.0 нажми «Проверить видео» и выбери MP4 (H.264) или WebM. На паузе сравни кадр с видом в VR, попробуй другой объектив или поворот кисти. Настройки действуют только для записи. Камера останавливается, позы из видео не передаются в SteamVR. После закрытия нажми «Запустить трекинг».">In v1.4.0, click Check a video and open an MP4 (H.264) or WebM file. Pause to compare a frame with VR view and try a different lens or palm angle. Changes apply only to the clip. Live tracking stops and video poses stay out of SteamVR. After closing the video, click Start tracking.</p>
+        <p data-ru="Нажми «Проверить видео» и выбери MP4 (H.264) или WebM. На паузе сравни кадр с видом в VR, попробуй другой объектив или поворот кисти. Настройки действуют только для записи. Камера останавливается, позы из видео не передаются в SteamVR. После закрытия нажми «Запустить трекинг».">Click Check a video and open an MP4 (H.264) or WebM file. Pause to compare a frame with VR view and try a different lens or palm angle. Changes apply only to the clip. Live tracking stops and video poses stay out of SteamVR. After closing the video, click Start tracking.</p>
       </details>
       <details>
         <summary data-ru="Почему рука уходит назад или лежит боком?">Why does my hand move backward or appear sideways?</summary>
-        <p data-ru="Если камера на столе смотрит на тебя, выключи «Камера на шлеме». Для камеры на шлеме, направленной вперёд, включи этот режим. Проверь объектив и повтори калибровку. Если в версии 1.4.0 кисть всё ещё лежит боком, подстрой её поворот в режиме HANDS кнопками −90°, 0° и +90°.">Turn Headset camera off for a desk camera facing you. Enable it for a forward-facing headset camera. Check the lens and recenter. In v1.4.0, if a palm still appears sideways, adjust its angle with the −90°, 0° and +90° buttons in HANDS.</p>
+        <p data-ru="Если камера на столе смотрит на тебя, выключи «Камера на шлеме». Для камеры на шлеме, направленной вперёд, включи этот режим. Проверь объектив и повтори калибровку. Если кисть всё ещё лежит боком, подстрой её поворот в режиме HANDS кнопками −90°, 0° и +90°.">Turn Headset camera off for a desk camera facing you. Enable it for a forward-facing headset camera. Check the lens and recenter. If a palm still appears sideways, adjust its angle with the −90°, 0° and +90° buttons in HANDS.</p>
       </details>
       <details>
         <summary data-ru="В «Виде в VR» всё верно, но в игре рука движется не туда. Что делать?">Why is forward correct in VR view but wrong in the game?</summary>
-        <p data-ru="Для камеры на столе в версии 1.4.0 подключи шлем и VMT. В разделе «Привязка» выбери «Авто». Направь шлем на монитор, держи его неподвижно и нажми «Вперёд по шлему». После отключения шлема или перезапуска приложения задай направление заново.">With a desk camera in v1.4.0, connect your headset and VMT. Set Reference space to Auto. Face the monitor, hold the headset still and click Set forward from headset. Repeat after disconnecting the headset or restarting the app.</p>
+        <p data-ru="Для камеры на столе подключи шлем и VMT. В разделе «Привязка» выбери «Авто». Направь шлем на монитор, держи его неподвижно и нажми «Вперёд по шлему». После отключения шлема или перезапуска приложения задай направление заново.">With a desk camera, connect your headset and VMT. Set Reference space to Auto. Face the monitor, hold the headset still and click Set forward from headset. Repeat after disconnecting the headset or restarting the app.</p>
       </details>
       <details>
         <summary data-ru="Что делать, если руки дрожат или путаются?">What if tracking jitters or hands are swapped?</summary>
-        <p data-ru="Улучши освещение, держи пальцы в кадре и включи среднюю стабилизацию. В версии 1.4.0, если в «Виде в VR» рука движется влево вместо вправо, включи «Камера уже зеркалит видео» и повтори калибровку. «Зеркальный предпросмотр» меняет только картинку. Если перепутаны лишь метки Л и П, переключи «Поменять руки».">Improve lighting, keep fingers in view and try medium stabilization. In v1.4.0, if moving right looks like moving left in VR view, enable Camera feed is mirrored and recalibrate. Mirror preview only affects the picture. If only the L and R labels are reversed, toggle Swap hands.</p>
+        <p data-ru="Улучши освещение, держи пальцы в кадре и включи среднюю стабилизацию. Если в «Виде в VR» рука движется влево вместо вправо, включи «Камера уже зеркалит видео» и повтори калибровку. «Зеркальный предпросмотр» меняет только картинку. Если перепутаны лишь метки Л и П, переключи «Поменять руки».">Improve lighting, keep fingers in view and try medium stabilization. If moving right looks like moving left in VR view, enable Camera feed is mirrored and recalibrate. Mirror preview only affects the picture. If only the L and R labels are reversed, toggle Swap hands.</p>
       </details>
       <details><summary data-ru="Почему VeyloHand ждёт VMT?">Why is VeyloHand waiting for VMT?</summary><p data-ru="Проверь, что дополнение VMT включено в SteamVR. Перезапусти SteamVR. По умолчанию команды идут на 127.0.0.1 через порт 39570, а для ответов нужен свободный порт 39571.">Check that VMT is enabled in SteamVR and restart SteamVR. Commands go to port 39570 on 127.0.0.1 by default. Leave port 39571 free for replies.</p></details>
     </div>

@@ -282,7 +282,6 @@ let lastFramePerfMs = performance.now();
 let fpsEma = 0;
 let currentSeenLabels = new Set();
 let capture = null;
-let lastReadoutMs = -Infinity;
 let centerMessage = '';
 let vmtStatus = { alive: false, version: '', hmdConnected: false, vmtSetup: null };
 let headingBusy = false, headingFailed = false;
@@ -550,9 +549,9 @@ function syncCenterUi() {
 function updateReadouts() {
   for (const [side, el] of [['Left', els.leftReadout], ['Right', els.rightReadout]]) {
     const visible = currentSeenLabels.has(side);
-    const depth = visible ? t('depthCm', { n: trackers[side].reachCm }) : '—';
     el.classList.toggle('is-visible', visible);
-    write(el, side === 'Left' ? 'leftDepth' : 'rightDepth', { depth });
+    write(el, side === 'Left' ? 'leftHand' : 'rightHand');
+    el.title = t(visible ? 'handTracked' : 'handNotTracked');
   }
 }
 
@@ -946,7 +945,7 @@ function drawStickHud(ctx, effLoco, h) {
   ctx.restore();
 }
 
-function drawHandOverlay(ctx, imgPts, hand, smoothPos, curls, palmConfident, w, h, view = settings) {
+function drawHandOverlay(ctx, imgPts, hand, curls, palmConfident, w, h, view = settings) {
   // Landmarks and joystick anchors are in player space. Only the display is mirrored.
   const reflected = view.mirrorFrame === view.cameraOnHmd;
   if (reflected) imgPts = imgPts.map(([x, y]) => [1 - x, y]);
@@ -1020,25 +1019,29 @@ function drawHandOverlay(ctx, imgPts, hand, smoothPos, curls, palmConfident, w, 
   if (hand.btnBPressed) tags.push('B');
   if (hand.btnSysPressed) tags.push('SYS');
 
-  const posText = tags.join(' · ') + '   ' + t('depthCm', { n: Math.round(-100 * smoothPos[2]) });
+  const label = tags.join(' · ');
   ctx.font = '600 16px Segoe UI, sans-serif';
   ctx.fillStyle = 'rgba(4,12,24,0.84)';
-  const tw = ctx.measureText(posText).width;
-  const lblX = clamp(Math.round(imgPts[0][0] * w) - tw / 2, 10, Math.max(10, w - tw - 10));
+  // Keep the side label centered above the five curl bars, even for a single letter.
+  const textWidth = ctx.measureText(label).width;
+  const barWidth = 7, barPitch = 10;
+  const barsWidth = (curls.length - 1) * barPitch + barWidth;
+  const width = Math.max(textWidth, barsWidth);
+  const lblX = clamp(Math.round(imgPts[0][0] * w) - width / 2, 10, Math.max(10, w - width - 10));
   const lblY = clamp(Math.round(imgPts[0][1] * h) + 30, 24, Math.max(24, h - 39));
-  ctx.fillRect(lblX - 6, lblY - 17, tw + 12, 24);
+  ctx.fillRect(lblX - 6, lblY - 17, width + 12, 24);
   ctx.fillStyle = color;
-  ctx.fillText(posText, lblX, lblY);
+  ctx.fillText(label, lblX + (width - textWidth) / 2, lblY);
 
   const barY0 = Math.min(h - 28, lblY + 11);
   curls.forEach((curlV, fi) => {
-    const bx = lblX + fi * 10;
+    const bx = lblX + (width - barsWidth) / 2 + fi * barPitch;
     ctx.fillStyle = '#374151';
-    ctx.fillRect(bx, barY0, 7, 24);
+    ctx.fillRect(bx, barY0, barWidth, 24);
     const fillH = Math.round(24 * curlV);
     if (fillH > 0) {
       ctx.fillStyle = color;
-      ctx.fillRect(bx, barY0 + 24 - fillH, 7, fillH);
+      ctx.fillRect(bx, barY0 + 24 - fillH, barWidth, fillH);
     }
   });
 }
@@ -1147,7 +1150,7 @@ async function detectFrame(id) {
 
   const hands = trackHands(result, trackers, settings, nowSec, aspectHOverW, attachToHmd);
   const seenLabels = new Set();
-  for (const { hand, imgPts, smoothPos, gestures, loco } of hands) {
+  for (const { hand, imgPts, gestures, loco } of hands) {
     const { label, lastPos: posePos, lastQuat: smoothQuat, lastCurls: curls } = hand;
     seenLabels.add(label);
     hand.activeInVr = true;
@@ -1180,17 +1183,14 @@ async function detectFrame(id) {
       joyClick: outJoyClick,
     });
 
-    if (showPreview && !poseView) drawHandOverlay(previewCtx, imgPts, hand, smoothPos, curls, gestures.palmConfident, pW, pH);
+    if (showPreview && !poseView) drawHandOverlay(previewCtx, imgPts, hand, curls, gestures.palmConfident, pW, pH);
   }
 
   const visibilityChanged = seenLabels.size !== currentSeenLabels.size ||
     [...seenLabels].some(label => !currentSeenLabels.has(label));
   currentSeenLabels = seenLabels;
   if (seenLabels.size && centerMessage === 'noHands') setCapture(null);
-  if (visibilityChanged || (!document.hidden && nowMs - lastReadoutMs >= 100)) {
-    updateReadouts();
-    lastReadoutMs = nowMs;
-  }
+  if (visibilityChanged) updateReadouts();
 
   // Руки, вышедшие из кадра
   for (const [label, hand] of Object.entries(trackers)) {
