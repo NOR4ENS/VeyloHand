@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { CubeScene, MAX_CUBES } from '../src/renderer/cubeScene.mjs';
+import { mock } from 'node:test';
+import { CubeScene, FLOOR_Y, MAX_CUBES } from '../src/renderer/cubeScene.mjs';
 import { createCamera, canvasPixel, views } from '../src/renderer/poseCamera.mjs';
 import { initPlayground } from '../src/renderer/playground.mjs';
 import { createTrackers, markMissing } from '../src/shared/trackingFrame.mjs';
@@ -27,7 +28,7 @@ closeTo(b.center, [0.2, -0.1, -0.7]);
 scene.update([left(a.center), right([1, -2, -3], true)]);
 assert.equal(a.heldBy, null);
 assert.ok(a.near);
-closeTo(b.center, [0.55, -0.17, -0.90]);
+closeTo(b.center, [0.55, FLOOR_Y + b.size / 2, -0.90]);
 scene.update([]);
 assert.equal(b.heldBy, null);
 assert.equal(a.near, false);
@@ -83,6 +84,113 @@ for (const cube of scene.cubes) {
   }
 }
 console.log('TEST_PREVIEW_CUBE_HANDS_AND_POINTER_OK');
+
+// Exercise the real fixed-step solver with a deterministic clock, without a camera.
+const settle = world => {
+  for (let i = 0; i < 180 && world.moving; i++) world.step(1 / 60);
+  assert.equal(world.moving, false, 'The scene must sleep once all cubes are at rest');
+};
+const floor = FLOOR_Y + a.size / 2;
+const fall = new CubeScene(), falling = fall.spawn();
+fall.step(0.1);
+assert.ok(falling.center[1] < 0 && falling.center[1] > floor && falling.velocity[1] < 0);
+fall.step(0.1);
+assert.ok(falling.velocity[1] > 0, 'The first impact bounces');
+settle(fall);
+closeTo(falling.center, [-0.16, floor, -0.42]);
+closeTo(falling.velocity, [0, 0, 0]);
+for (let i = 1; i < MAX_CUBES; i++) {
+  const next = fall.spawn();
+  settle(fall);
+  assert.equal(next.center[1], floor, 'Sequential additions land side by side');
+}
+
+const throws = new CubeScene(), tossed = throws.spawn();
+throws.beginDrag(tossed, 0);
+// Choose a speed that reaches zero exactly four physics steps after release.
+throws.moveDrag([-0.16, 4 * (9.81 / 120) * 0.05, -0.42], 0.05);
+throws.endDrag(true, 0.05);
+throws.step(4 / 120);
+assert.ok(throws.moving, 'Do not sleep at the top of an arc');
+settle(throws);
+assert.equal(tossed.center[1], floor);
+throws.update([left([-0.16, 0, -0.42])], 1);
+assert.ok(tossed.near, 'A grounded cube can be reached from the calibrated palm height');
+throws.update([left([-0.16, 0, -0.42], true)], 1.02);
+throws.update([left([-0.10, 0.12, -0.42], true)], 1.08);
+throws.step(0.1);
+closeTo(tossed.center, [-0.10, floor + 0.12, -0.42]);
+throws.update([left([-0.10, 0.12, -0.42])], 1.10);
+closeTo(tossed.velocity, [0.75, 1.5, 0]);
+throws.step(0.05);
+assert.ok(tossed.center[0] > -0.10 && tossed.center[1] > floor + 0.12);
+settle(throws);
+throws.update([left(tossed.center, true)], 2);
+throws.update([left([0, 0.2, -0.42], true)], 2.04);
+throws.update([], 2.05);
+closeTo(tossed.velocity, [0, 0, 0]); // Missing frames must release without flinging.
+settle(throws);
+assert.equal(tossed.center[1], floor);
+
+const bump = new CubeScene(), push = bump.spawn(), block = bump.spawn();
+settle(bump);
+bump.beginDrag(push, 0);
+bump.moveDrag([0.5, floor, -0.42], 0.05);
+assert.ok(Math.abs(block.center[0] - push.center[0] - block.size) < 1e-9, 'No tunneling on a fast drag');
+assert.ok(block.velocity[0] > 0, 'Dragging into a free cube transfers momentum');
+bump.endDrag(true, 0.3);
+closeTo(push.velocity, [0, 0, 0]); // Pausing before release places the cube.
+settle(bump);
+assert.ok(block.center[0] > 0.16 && block.center[0] <= 0.55);
+
+const slide = new CubeScene(), striker = slide.spawn(), struck = slide.spawn();
+settle(slide);
+slide.beginDrag(striker, 0);
+slide.moveDrag([-0.05, floor, -0.42], 0.05);
+slide.endDrag(true, 0.05);
+slide.step(0.08);
+assert.ok(struck.velocity[0] > striker.velocity[0] && struck.center[0] - striker.center[0] >= struck.size);
+settle(slide);
+const [bx, by, bz] = struck.center;
+slide.update([right([bx + 0.12, by, bz])], 1);
+slide.update([right([bx + 0.04, by, bz])], 1.05);
+assert.ok(struck.velocity[0] < 0 && !struck.heldBy, 'A fast open hand bats a cube without grabbing it');
+settle(slide);
+
+// At 15 fps a swipe can cross the entire contact zone between detector frames.
+const swipe = new CubeScene(), target = swipe.spawn();
+settle(swipe);
+const [tx, ty, tz] = target.center;
+const swipeAt = (height, time) => {
+  swipe.update([left([tx - 0.1, height, tz])], time);
+  swipe.update([left([tx + 0.1, height, tz])], time + 1 / 15);
+};
+swipeAt(ty + 0.2, 1);
+assert.equal(swipe.moving, false, 'A swipe above the cube must miss');
+swipeAt(ty + 0.04, 2);
+assert.ok(swipe.moving && target.velocity[0] > 0, 'An open palm must not pass through a cube between frames');
+settle(swipe);
+
+const stack = new CubeScene();
+const tower = [stack.spawn(), stack.spawn(), stack.spawn()];
+settle(stack);
+// Place the oldest cube on top to catch solvers that depend on insertion order.
+const [cap, middle, foot] = tower;
+const [sx, , sz] = foot.center;
+for (const piece of [middle, cap]) {
+  stack.beginDrag(piece);
+  stack.moveDrag([sx, 0.24, sz]);
+  stack.endDrag();
+  settle(stack);
+}
+for (let i = 0; i < 3; i++) closeTo(tower[i].center, [sx, floor + (2 - i) * foot.size, sz]);
+stack.beginDrag(foot);
+stack.moveDrag([0.35, floor, sz]);
+stack.endDrag();
+settle(stack);
+closeTo(middle.center, [sx, floor, sz]);
+closeTo(cap.center, [sx, floor + foot.size, sz]);
+console.log('TEST_CUBE_GRAVITY_THROWS_CONTACTS_AND_STACKS_OK');
 
 // Check the same 3D scene from the player's perspective and from across the table.
 const layout = new CubeScene();
@@ -196,3 +304,59 @@ assert.equal(canvas.style.cursor, '');
 assert.equal(playground.cubes.length, 0);
 assert.ok(controls.clearCubes.disabled);
 console.log('TEST_PREVIEW_PLAYGROUND_INPUT_OK');
+
+// Drive the renderer clock with the camera off. Only one frame should ever
+// be pending and the loop must stop when the scene is hidden, cleared or idle.
+let clock = 0, pending = null, paints = 0;
+const timer = mock.method(performance, 'now', () => clock);
+const doc = {
+  ...control(), getElementById: key => controls[key],
+  defaultView: {
+    requestAnimationFrame(fn) { assert.equal(pending, null); pending = fn; return 1; },
+    cancelAnimationFrame(id) { assert.equal(id, 1); pending = null; },
+  },
+};
+const offline = initPlayground({ document: doc, canvas, write() {}, redraw() {
+  paints++;
+  offline.painted();
+} });
+const advance = n => {
+  for (let i = 0; i < n; i++) {
+    clock += 16;
+    const fn = pending;
+    pending = null;
+    fn?.();
+  }
+};
+offline.sync(true, false);
+offline.setDefaultView('mirror');
+controls.addCube.click();
+const mirror = createCamera('mirror'), offlineCube = offline.cubes[0];
+advance(4);
+const paused = [...offlineCube.center];
+doc.hidden = true;
+doc.visibilitychange();
+assert.equal(pending, null);
+advance(30);
+closeTo(offlineCube.center, paused);
+doc.hidden = false;
+doc.visibilitychange();
+advance(40);
+assert.equal(pending, null);
+assert.equal(offlineCube.center[1], floor);
+assert.ok(paints > 2 && paints <= 24, 'No unbounded repaints');
+const [px, py] = mirror.project(offlineCube.center);
+canvas.pointerdown(pointer([px, py]));
+advance(2);
+canvas.pointermove(pointer([px + 85, py - 120]));
+closeTo(mirror.project(offlineCube.center), [px + 85, py - 120]);
+canvas.pointerup(pointer([px + 85, py - 120]));
+assert.ok(offlineCube.velocity[0] > 0 && offlineCube.velocity[1] > 0);
+advance(60);
+assert.equal(offlineCube.center[1], floor);
+assert.equal(pending, null);
+controls.addCube.click();
+controls.clearCubes.click();
+assert.equal(pending, null);
+timer.mock.restore();
+console.log('TEST_OFFLINE_PHYSICS_AND_MIRROR_DRAG_OK');

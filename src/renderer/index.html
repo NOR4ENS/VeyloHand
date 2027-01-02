@@ -96,7 +96,12 @@
         <section>
           <div class="clip-title">
             <h3 data-i18n="poseView">VR view</h3>
+            <select id="clipHandStyle" aria-label="Hand display" data-i18n-title="handStyle">
+              <option value="realistic" data-i18n="handRealistic">3D hands</option>
+              <option value="skeleton" data-i18n="handSkeleton">Skeleton</option>
+            </select>
             <select id="clipView" aria-label="Viewing angle" data-i18n-title="viewAngle">
+              <option value="mirror" data-i18n="viewMirror">Mirror</option>
               <option value="back" data-i18n="viewBack">Back</option>
               <option value="front" data-i18n="viewFront">Front</option>
               <option value="left" data-i18n="viewLeft">Left side</option>
@@ -125,6 +130,9 @@
         <div>
           <label class="toggle-row" data-i18n-title="clipMirrorHelp">
             <input id="clipMirrored" type="checkbox" /><span data-i18n="clipMirrored">Mirrored input</span>
+          </label>
+          <label class="toggle-row" data-i18n-title="clipDepthHelp">
+            <input id="clipInvertDepth" type="checkbox" /><span data-i18n="invertDepth">Invert depth</span>
           </label>
           <label class="toggle-row" data-i18n-title="swap">
             <input id="clipSwap" type="checkbox" aria-label="Swap hands" data-i18n-title="swap" />
@@ -197,6 +205,7 @@
           <label>
             <span data-i18n="viewAngle">Viewing angle</span>
             <select id="sceneView" aria-label="Viewing angle" data-i18n-title="viewAngle">
+              <option value="mirror" data-i18n="viewMirror">Mirror</option>
               <option value="back" data-i18n="viewBack">Back</option>
               <option value="front" data-i18n="viewFront">Front</option>
               <option value="left" data-i18n="viewLeft">Left side</option>
@@ -205,6 +214,10 @@
               <option value="orbit" data-i18n="viewOrbit" disabled hidden>Custom</option>
             </select>
           </label>
+          <div class="view-modes hand-style" id="handStyle" role="group" aria-label="Hand display" data-i18n-title="handStyle">
+            <button type="button" id="styleRealistic" aria-pressed="true" data-i18n="handRealistic">3D hands</button>
+            <button type="button" id="styleSkeleton" aria-pressed="false" data-i18n="handSkeleton">Skeleton</button>
+          </div>
           <button type="button" id="addCube" class="btn btn-accent" data-i18n="addCube" data-i18n-title="cubeHelp">+ Cube</button>
           <button type="button" id="clearCubes" class="btn btn-secondary" data-i18n="clearCubes" disabled>Clear</button>
           <span class="hint-text" id="sceneHint" data-i18n="orbitHelp">Drag the background to rotate the view.</span>
@@ -248,15 +261,19 @@
                 <input id="chkPreview" type="checkbox" checked />
               </label>
               <label class="toggle-row">
-                <span><span data-i18n="mirror">Mirror preview</span> <kbd>M</kbd></span>
+                <span><span data-i18n="mirror">Mirror camera view</span> <kbd>M</kbd></span>
                 <input id="chkMirror" type="checkbox" checked />
               </label>
               <label class="toggle-row">
                 <span><span data-i18n="headsetCam">Headset camera</span> <kbd>C</kbd></span>
                 <input id="chkCamOnHmd" type="checkbox" />
               </label>
+              <label class="toggle-row" data-i18n-title="depthHelp">
+                <span data-i18n="invertDepth">Invert depth</span>
+                <input id="chkInvertDepth" type="checkbox" />
+              </label>
             </div>
-            <p class="hint-text" id="mountHint" data-i18n="deskHint">Desk camera facing you. Reach toward the lens to move forward.</p>
+            <p class="hint-text" id="mountHint" data-i18n="deskHint">In Mirror view, moving toward the lens brings your hand closer on screen. In SteamVR it moves forward.</p>
             <div class="camera-actions">
               <button id="btnDeskSetup" type="button" class="btn btn-secondary" data-i18n="deskSetup" data-i18n-title="deskSetupInfo">Desk defaults</button>
               <button id="btnResetCenter" type="button" class="btn btn-secondary" data-i18n="resetCenter">Reset center</button>

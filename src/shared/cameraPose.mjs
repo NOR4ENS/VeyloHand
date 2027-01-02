@@ -47,8 +47,13 @@ export function cameraToVr(pose, settings, lens, attachToHmd) {
   const baseY = attachToHmd ? -0.18 : 1.15;
   const x = (pose.camX - settings.centerCamX) * lens.xyGain;
   const y = (pose.camY - settings.centerCamY) * lens.xyGain;
-  const z = settings.cameraOnHmd ? -pose.distM * lens.zGain
-    : -0.42 + (pose.distM - settings.refDistM) * lens.zGain;
+  // Reflect only the displacement from the calibrated distance. Reflecting
+  // absolute Z would put either controller behind the player.
+  const distance = settings.invertDepth === true
+    ? settings.refDistM - (pose.distM - settings.refDistM)
+    : pose.distM;
+  const z = settings.cameraOnHmd ? -distance * lens.zGain
+    : -0.42 + (distance - settings.refDistM) * lens.zGain;
   return [x, baseY + y, clamp(z, -1.05, -0.10)];
 }
 

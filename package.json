@@ -1,6 +1,6 @@
 {
   "name": "veylohand",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "productName": "VeyloHand",
   "description": "Webcam hand tracking and gesture controls for SteamVR via VMT",
   "author": "Xypic",
@@ -9,7 +9,7 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node tests/verify_math_osc.mjs && node tests/verify_tracking.mjs && node tests/verify_input.mjs && node tests/verify_lifecycle.mjs && node tests/verify_renderer.mjs && node tests/verify_i18n.mjs && node tests/verify_detector.mjs && node tests/verify_calibration.mjs && node tests/verify_replay.mjs && node tests/verify_heading.mjs && node tests/verify_cubes.mjs",
+    "test": "node tests/verify_math_osc.mjs && node tests/verify_tracking.mjs && node tests/verify_input.mjs && node tests/verify_lifecycle.mjs && node tests/verify_renderer.mjs && node tests/verify_i18n.mjs && node tests/verify_detector.mjs && node tests/verify_calibration.mjs && node tests/verify_replay.mjs && node tests/verify_heading.mjs && node tests/verify_cubes.mjs && node tests/verify_hand_model.mjs && node tests/verify_orientation.mjs",
     "smoke": "electron . --smoke-test",
     "icon": "electron scripts/icon.cjs",
     "build:web": "node scripts/build-web.cjs",

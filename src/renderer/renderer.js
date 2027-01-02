@@ -19,6 +19,8 @@ const DEFAULT_SETTINGS = {
   colors: null,
   previewEnabled: true,
   previewMode: 'camera',
+  handStyle: 'realistic',
+  invertDepth: false,
   cameraDeviceId: '',
   cameraLabel: '',
   controlMode: 'hands',
@@ -48,6 +50,7 @@ const DEFAULT_SETTINGS = {
 
 const VALID_ENUMS = {
   previewMode: new Set(['camera', 'pose']),
+  handStyle: new Set(['realistic', 'skeleton']),
   theme: new Set(['system', 'dark', 'light', 'forest', 'gray', 'custom']),
   controlMode: new Set(['hands', 'wand']),
   smoothLevel: new Set(['low', 'med', 'high']),
@@ -72,6 +75,7 @@ function sanitizeSettings(raw, installerLocale) {
   merged.previewEnabled = merged.previewEnabled !== false;
   merged.mirrorFrame = Boolean(merged.mirrorFrame);
   merged.sourceMirrored = merged.sourceMirrored === true;
+  merged.invertDepth = merged.invertDepth === true;
   merged.flipPalm = Boolean(merged.flipPalm);
   merged.swapHands = Boolean(merged.swapHands);
   merged.cameraOnHmd = Boolean(merged.cameraOnHmd);
@@ -197,6 +201,10 @@ const els = {
   previewCanvas: document.getElementById('previewCanvas'),
   viewCamera: document.getElementById('viewCamera'),
   viewPose: document.getElementById('viewPose'),
+  handStyle: document.getElementById('handStyle'),
+  styleRealistic: document.getElementById('styleRealistic'),
+  styleSkeleton: document.getElementById('styleSkeleton'),
+  chkInvertDepth: document.getElementById('chkInvertDepth'),
   leftReadout: document.getElementById('leftReadout'),
   rightReadout: document.getElementById('rightReadout'),
   stageOverlay: document.getElementById('stageOverlay'),
@@ -497,7 +505,12 @@ function syncUiFromSettings() {
     els.locoKeyboardOptions.classList.toggle('hidden', settings.locoSource !== 'keyboard');
   }
 
-  write(els.cameraHint, settings.swapHands ? 'swappedHint' : settings.cameraOnHmd ? 'mountedHint' : 'deskHint');
+  write(els.cameraHint, settings.invertDepth ? 'invertedHint' :
+    settings.swapHands ? 'swappedHint' : settings.cameraOnHmd ? 'mountedHint' : 'deskHint');
+  els.chkInvertDepth.checked = settings.invertDepth;
+  els.handStyle.hidden = settings.controlMode !== 'hands';
+  els.styleRealistic.setAttribute('aria-pressed', String(settings.handStyle === 'realistic'));
+  els.styleSkeleton.setAttribute('aria-pressed', String(settings.handStyle === 'skeleton'));
   syncHeadingUi();
   for (const { key, slider, value, reset, minus, plus } of rollControls) {
     slider.value = String(settings[key]);
@@ -626,6 +639,7 @@ function setCamera(deviceId, label) {
 function setMount(mounted, deskSetup = false) {
   clearDeskHeading();
   settings.cameraOnHmd = mounted;
+  settings.invertDepth = false;
   settings.mirrorFrame = !mounted;
   if (deskSetup) {
     Object.assign(settings, { controlMode: 'hands', spaceMode: 'auto', flipPalm: false, sourceMirrored: false,
@@ -633,6 +647,7 @@ function setMount(mounted, deskSetup = false) {
     applyPresetToTrackers(true);
   }
   resetCenter();
+  playground.setDefaultView(mounted ? 'back' : 'mirror');
   syncTrackingStatusToMain();
   saveSettings();
   syncUiFromSettings();
@@ -790,7 +805,8 @@ function redrawScene(loco = getEffectiveLocoState()) {
     canvas.height = 720;
   }
   drawPoseView(previewCtx, [...currentSeenLabels].map(label => trackers[label]),
-    settings.controlMode, referenceFrame().attachToHmd, currentColors, t, playground.view, playground.cubes);
+    settings.controlMode, referenceFrame().attachToHmd, currentColors, t, playground.view, playground.cubes, settings.handStyle);
+  playground.painted();
   if (isRunning) drawStickHud(previewCtx, loco, canvas.height);
 }
 
@@ -1418,6 +1434,15 @@ function bindEvents() {
   });
   els.viewCamera.addEventListener('click', () => setPreviewMode('camera'));
   els.viewPose.addEventListener('click', () => setPreviewMode('pose'));
+  for (const [button, style] of [[els.styleRealistic, 'realistic'], [els.styleSkeleton, 'skeleton']]) {
+    button.addEventListener('click', () => {
+      if (settings.handStyle === style) return;
+      settings.handStyle = style;
+      syncUiFromSettings();
+      redrawScene();
+      saveSettings();
+    });
+  }
   els.btnAutoCenter.addEventListener('click', () => {
     if (!isRunning) return;
     if (capture) setCapture(null);
@@ -1502,6 +1527,15 @@ function bindEvents() {
   els.chkMirror.addEventListener('change', () => {
     settings.mirrorFrame = els.chkMirror.checked;
     saveSettings(settings, true);
+  });
+
+  els.chkInvertDepth.addEventListener('change', () => {
+    settings.invertDepth = els.chkInvertDepth.checked;
+    // Keep the calibrated center, release held objects and discard stale filters.
+    invalidateTracking();
+    refreshPreview();
+    syncUiFromSettings();
+    saveSettings();
   });
 
   els.chkSourceMirrored.addEventListener('change', () => {
@@ -1589,6 +1623,7 @@ function bindEvents() {
     clearDeskHeading();
     const { cameraDeviceId, cameraLabel, locale, theme, colors } = settings;
     Object.assign(settings, DEFAULT_SETTINGS, { cameraDeviceId, cameraLabel, locale, theme, colors });
+    playground.setDefaultView('mirror');
     invalidateTracking();
     applyPresetToTrackers(true);
     refreshPreview();
@@ -1703,6 +1738,7 @@ function bindEvents() {
       saveSettings(settings, true);
       syncUiFromSettings();
     } else if (lower === 'm' || ev.code === 'KeyM') {
+      if (els.chkMirror.disabled) return;
       settings.mirrorFrame = !settings.mirrorFrame;
       saveSettings(settings, true);
       syncUiFromSettings();
@@ -1786,6 +1822,7 @@ async function bootstrap() {
   });
   applyAppearance();
   applyPresetToTrackers(false);
+  playground.setDefaultView(settings.cameraOnHmd ? 'back' : 'mirror');
   refreshPreview();
   syncUiFromSettings();
   bindEvents();

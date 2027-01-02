@@ -3,6 +3,8 @@ import {
   quatApply,
 } from '../shared/handMath.mjs';
 import { createCamera } from './poseCamera.mjs';
+import { drawHandModel } from './handModel.mjs';
+import { FLOOR_Y } from './cubeScene.mjs';
 
 const fingers = [
   // Knuckle offsets, spread and phalanx lengths in meters.
@@ -43,20 +45,21 @@ export function previewBones(hand, mode) {
     });
     chains.push(chain);
   });
-  return { center, chains, palm: [point(-0.023, -0.059), ...chains.map(c => c[0]), point(0.022, -0.059)] };
+  return { center, chains, across: across.map(v => v * sign), up, back,
+    palm: [point(-0.023, -0.059), ...chains.map(c => c[0]), point(0.022, -0.059)] };
 }
 
 export function projectPoint([x, y, z], baseY, view = 'back') {
   return createCamera(view).project([x, y - baseY, z]);
 }
 
-export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back', cubes = []) {
+export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back', cubes = [], style = 'realistic') {
   const base = attached ? -0.18 : 1.15;
   const local = ([x, y, z]) => [x, y - base, z];
   const camera = createCamera(view);
   const { project, depth } = camera;
   const palmPoint = v => project(local(v));
-  const floor = (x, z) => project([x, -0.24, z]);
+  const floor = (x, z) => project([x, FLOOR_Y, z]);
   function path(points, color, width, fill) {
     ctx.beginPath();
     points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
@@ -97,6 +100,13 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back
     path([floor(-0.8, z), floor(0.8, z)], line(i), 1.5);
   }
 
+  if (cubes.length) {
+    // Mark the physical play area on the floor in every projection.
+    const x = 0.605, near = -0.035, far = -0.955;
+    const rim = [floor(-x, near), floor(-x, far), floor(x, far), floor(x, near)];
+    path(rim, '#6996b65c', 1.7, '#68b7ff09');
+  }
+
   // Use the same camera and depth ordering for the floor, cubes, and both hands.
   const items = cubes.map(cube => ({ cube, position: cube.center }));
   for (const hand of hands) {
@@ -109,9 +119,13 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back
   for (const { cube, position, color } of items) {
     const [x, , z] = position;
     if (cube) {
-      const s = cube.size * 0.56;
-      path([floor(x-s, z-s), floor(x+s, z-s), floor(x+s, z+s), floor(x-s, z+s)],
-        cube.color + '45', 1.5, '#03091485');
+      const lift = Math.max(0, position[1] - cube.size / 2 - FLOOR_Y);
+      // A small, dark contact shadow spreads and fades as the cube rises.
+      for (let j = 3; j >= 0; j--) {
+        const s = cube.size / 2 + j * (0.002 + 0.022 * lift);
+        path([floor(x-s, z-s), floor(x+s, z-s), floor(x+s, z+s), floor(x-s, z+s)],
+          null, 0, 'rgba(1, 6, 14, ' + (0.24 / (1 + 5 * lift)) + ')');
+      }
     } else {
       const ground = floor(x, z);
       ctx.setLineDash([4, 7]);
@@ -144,7 +158,8 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back
         '#ffffff40', 1.5, '#ffffff08');
     }
   }
-  for (const { cube, position, color, palm, chains, ray } of items) {
+  for (const item of items) {
+    const { cube, position, color, palm, chains, ray } = item;
     if (cube) { drawCube(cube); continue; }
     const point = project(position);
     if (ray) {
@@ -152,6 +167,7 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back
       dot(palmPoint(ray), 9, ink, color, 3);
       dot(point, 18, ink, color, 6);
     } else {
+      if (style === 'realistic' && drawHandModel(ctx, item, color, camera, base)) continue;
       path(palm.map(palmPoint), color, 4, color + '30');
       for (const chain of chains) {
         const points = chain.map(palmPoint);

@@ -10,6 +10,38 @@ export function initPlayground({ document, canvas, write, redraw }) {
   const scene = new CubeScene();
   let active = false, canGrab = false, drag = null, view = 'back';
   let camera = createCamera(view);
+  const win = document.defaultView;
+  let frame = null, lastStep = 0, lastPaint = -Infinity;
+  function painted() { lastPaint = performance.now(); }
+
+  // The camera stream can be off or stalled. Only run while something is
+  // moving and share the 30 fps preview budget with ordinary tracking paints.
+  function animate() {
+    if (frame !== null || !win || !active || document.hidden || !scene.moving) return;
+    lastStep = performance.now();
+    frame = win.requestAnimationFrame(tick);
+  }
+  function tick() {
+    frame = null;
+    if (!active || document.hidden || !scene.cubes.length) return;
+    const now = performance.now();
+    if (scene.moving) {
+      scene.step((now - lastStep) / 1000);
+      lastStep = now;
+    }
+    // A held cube can wake and settle on every detector frame. Defer its
+    // final paint too, unless the regular tracking preview already drew it.
+    if (lastPaint < lastStep && now - lastPaint >= 32) {
+      redraw();
+      painted();
+    }
+    if (scene.moving || lastPaint < lastStep) frame = win.requestAnimationFrame(tick);
+  }
+  function pause() {
+    if (frame !== null) win.cancelAnimationFrame(frame);
+    frame = null;
+  }
+  document.addEventListener?.('visibilitychange', () => document.hidden ? pause() : animate());
 
   function refresh() {
     const count = scene.cubes.length;
@@ -22,22 +54,26 @@ export function initPlayground({ document, canvas, write, redraw }) {
     write(hint, help);
     if (add.disabled) write(hint, 'cubeLimit');
   }
-  function endDrag() {
+  function endDrag(throwing = false) {
     canvas.style.cursor = '';
     if (!drag) return;
     const { id } = drag;
     drag = null;
-    scene.endDrag();
+    scene.endDrag(throwing);
+    animate();
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
   function release() {
     endDrag();
     scene.releaseAll();
+    animate();
   }
   function sync(enabled, gestures) {
     if (!enabled || (canGrab && !gestures)) release();
     active = enabled;
     canGrab = gestures;
+    if (!active) pause();
+    else animate();
     refresh();
   }
   function setView(next) {
@@ -46,16 +82,18 @@ export function initPlayground({ document, canvas, write, redraw }) {
     select.value = typeof view === 'string' ? view : 'orbit';
     redraw();
   }
-  select.addEventListener('change', () => {
+  function setDefaultView(next) {
     endDrag();
-    setView(select.value);
-  });
+    setView(next);
+  }
+  select.addEventListener('change', () => setDefaultView(select.value));
   add.addEventListener('click', () => {
-    if (active && scene.spawn()) { refresh(); redraw(); }
+    if (active && scene.spawn()) { refresh(); redraw(); animate(); }
   });
   clear.addEventListener('click', () => {
     endDrag();
     scene.clear();
+    pause();
     refresh();
     redraw();
   });
@@ -71,6 +109,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
     // Keep one drag plane. Clamping a cube at the bounds must not move the
     // plane on the next pointer event, or a stationary pointer changes depth.
     drag = { id: event.pointerId, cube, start: pixel, yaw: camera.yaw, pitch: camera.pitch,
+      mirror: camera.mirror,
       depth: cube && camera.depth(cube.center),
       offset: origin.map((v, i) => v - pixel[i]) };
     canvas.setPointerCapture(event.pointerId);
@@ -90,17 +129,18 @@ export function initPlayground({ document, canvas, write, redraw }) {
     if (drag.cube) {
       const target = pixel.map((n, i) => n + drag.offset[i]);
       scene.moveDrag(camera.unproject(target, drag.depth));
+      animate();
       redraw();
     } else {
       const [x, y] = drag.start;
-      setView({ yaw: drag.yaw - (pixel[0] - x) * 0.005,
+      setView({ mirror: drag.mirror, yaw: drag.yaw - (drag.mirror ? -1 : 1) * (pixel[0] - x) * 0.005,
         pitch: clamp(drag.pitch + (pixel[1] - y) * 0.004, 0, Math.PI / 2) });
     }
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(type, event => {
       if (drag?.id !== event.pointerId) return;
-      endDrag();
+      endDrag(type === 'pointerup');
       redraw();
     });
   }
@@ -115,6 +155,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
     scene.moveDrag(camera.unproject(camera.project(cube.center), d));
     if (drag) drag.depth = camera.depth(cube.center);
     else scene.endDrag();
+    animate();
     redraw();
   }, { passive: false });
 
@@ -125,6 +166,8 @@ export function initPlayground({ document, canvas, write, redraw }) {
       label: hand.label, center: [x, y - base, z],
       closed: hand.gripClicked, closing: hand.gripOnFrames > 0,
     })));
+    animate();
   }
-  return { sync, update, release, get view() { return view; }, get cubes() { return scene.cubes; } };
+  return { sync, update, release, painted, setDefaultView,
+    get view() { return view; }, get cubes() { return scene.cubes; } };
 }

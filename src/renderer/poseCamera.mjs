@@ -5,6 +5,9 @@ const distance = 2.8;
 const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
 const side = Math.PI / 2;
 export const views = {
+  // Front camera reflected horizontally. A desk user sees their own left
+  // hand on the left and a reach toward the lens comes toward the viewer.
+  mirror: { yaw: Math.PI, pitch: 0.33, mirror: true },
   back:  { yaw: 0, pitch: 0.33 },
   front: { yaw: Math.PI, pitch: 0.33 },
   left:  { yaw: -side, pitch: 0.33 },
@@ -13,14 +16,15 @@ export const views = {
 };
 
 export function createCamera(view = 'back') {
-  const { yaw, pitch } = typeof view === 'string' ? views[view] || views.back : view;
+  const { yaw, pitch, mirror = false } = typeof view === 'string' ? views[view] || views.back : view;
   const s = Math.sin(yaw), c = Math.cos(yaw), h = Math.sin(pitch), v = Math.cos(pitch);
-  const right = [c, 0, -s], up = [-s*h, v, -c*h], toward = [s*v, h, c*v];
+  const right = mirror ? [-c, 0, s] : [c, 0, -s];
+  const up = [-s*h, v, -c*h], toward = [s*v, h, c*v];
   const eye = focus.map((n, i) => n + toward[i] * distance);
   const depth = point => dot(toward, point) - dot(toward, focus);
   // Fit the entire playable volume, even during a diagonal orbit.
   let scale = 850;
-  for (const x of [-0.61, 0.61]) for (const y of [-0.23, 0.35]) for (const z of [-0.96, -0.03]) {
+  for (const x of [-0.61, 0.61]) for (const y of [-0.24, 0.35]) for (const z of [-0.96, -0.03]) {
     const delta = [x, y - focus[1], z - focus[2]];
     const k = 1 - dot(toward, delta) / distance;
     scale = Math.min(scale, 607 * k / Math.abs(dot(right, delta)), 335 * k / Math.abs(dot(up, delta)));
@@ -55,7 +59,7 @@ export function createCamera(view = 'back') {
     }
     return chosen;
   }
-  return { yaw, pitch, eye, depth, project, unproject, pick };
+  return { yaw, pitch, mirror, eye, depth, project, unproject, pick };
 }
 
 // object-fit: contain can letterbox either dimension. Keep its margins out of hit testing.

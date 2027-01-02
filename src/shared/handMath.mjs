@@ -579,7 +579,69 @@ export function computePinchStrength(imgPts, worldPts, tipIdx, aspectHOverW) {
   return Math.min(s3d, s2d);
 }
 
-function measurePalm(imgPts, worldPts, aspectHOverW, focalX) {
+function knuckleCenter(points) {
+  return [0, 1, 2].map(i => (points[5][i] + 2 * points[9][i] + points[13][i]) / 4);
+}
+
+// When the fingers point along the lens, the wrist can overlap the MCPs.
+// Both a collapsed world Z and a stale upright fit would then point up.
+// Use the visible knuckle width as a ruler only in this foreshortened pose.
+function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
+  const result = { points: world, widthWeight: 0, widthDistance: 0 };
+  if (!img[13]) return result; // A distance override can omit this landmark.
+  const width = Math.hypot(img[5][0] - img[17][0], (img[5][1] - img[17][1]) * aspect);
+  if (width < 1e-5) return result;
+  const axis = vSub(knuckleCenter(img), img[0]);
+  const dx = axis[0] / width, dy = axis[1] * aspect / width;
+  const rawRatio = Math.hypot(dx, dy);
+  if (rawRatio >= 1.3) return result;
+
+  const span = Math.hypot(world[5][0] - world[17][0], world[5][1] - world[17][1]);
+  if (span < 1e-5) return result;
+  const skew = Math.abs(world[5][2] - world[17][2]) / span;
+  const mid = knuckleCenter(world);
+  const dz = mid[2] - world[0][2];
+  const projected = Math.hypot(mid[0] - world[0][0], mid[1] - world[0][1]) / span;
+  const imageZ = (axis[2] || 0) / width;
+  const sign = Math.abs(imageZ) > 0.15 ? Math.sign(imageZ)
+    : Math.abs(dz) > 0.15 * span ? Math.sign(dz) : cameraOnHmd ? 1 : -1;
+  const rx = (img[0][0] - 0.5) / focalX;
+  const ry = (img[0][1] - 0.5) * aspect / focalX;
+
+  // A palm pointing straight ahead can look long at the edge of a wide
+  // lens. Discount the predicted perspective offset only if it matches
+  // the *direction* of the measured offset and another cue agrees.
+  const edgeOn = clamp((0.75 - projected) / 0.2, 0, 1);
+  const depthCue = clamp((Math.abs(imageZ) - 0.45) / 0.35, 0, 1);
+  const residual = Math.hypot(dx + rx * sign * 1.4, dy + ry * sign * 1.4);
+  const support = Math.max(edgeOn, depthCue) * clamp((0.55 - residual) / 0.25, 0, 1);
+  const ratio = rawRatio - support * Math.max(0, rawRatio - residual);
+  const shortAxis = clamp((0.8 - ratio) / 0.25, 0, 1);
+  const evidence = Math.max(shortAxis, clamp((1.3 - ratio) / 0.30, 0, 1) * depthCue);
+  if (!evidence) return result;
+
+  // Typical wrist-to-MCP length is about 1.4 times the index-to-pinky span.
+  // Trust a credible fit. A stale one may still carry a nonzero Z, but
+  // project a much longer wrist-to-MCP axis than is visible in the image.
+  const inferred = Math.sqrt(1.4 ** 2 - ratio ** 2) * span;
+  const depthRatio = Math.abs(dz) / inferred;
+  const error = Math.max(1 - depthRatio, (projected - ratio) * clamp((1.1 - depthRatio) / 0.35, 0, 1));
+  const weight = evidence * clamp((error - 0.2) / 0.4, 0, 1);
+  result.widthWeight = Math.max(weight, edgeOn) * shortAxis * clamp((0.65 - skew) / 0.4, 0, 1);
+  result.widthDistance = focalX * span / width;
+  if (!weight) return result;
+  // Undo perspective before inferring the wrist. In units of knuckle
+  // width the true palm axis is [dx + rx*t, dy + ry*t, t], where (rx,ry)
+  // is the lens ray through the wrist. Solve for a length of 1.4 widths.
+  const a = 1 + rx * rx + ry * ry, b = rx * dx + ry * dy;
+  const t = (sign * Math.sqrt(b * b + a * (1.4 ** 2 - rawRatio ** 2)) - b) / a;
+  const wrist = vSub(mid, [(dx + rx*t) * span, (dy + ry*t) * span, t * span]);
+  result.points = world.slice();
+  result.points[0] = wrist.map((value, i) => world[0][i] + weight * (value - world[0][i]));
+  return result;
+}
+
+function measurePalm(imgPts, { points: worldPts, widthWeight, widthDistance }, aspectHOverW, focalX) {
   let s2dSq = 0.0;
   let s3dProjSq = 0.0;
   let s3dFullSq = 0.0;
@@ -599,13 +661,15 @@ function measurePalm(imgPts, worldPts, aspectHOverW, focalX) {
   const s3dProj = Math.sqrt(Math.max(s3dProjSq, 1e-8));
   const s3dFull = Math.sqrt(Math.max(s3dFullSq, 1e-8));
   const s3dEff = Math.max(s3dProj, 0.58 * s3dFull);
+  const range = focalX * s3dEff / s2d;
+  const distM = range + widthWeight * (widthDistance - range);
   // The 3D span is invariant to a rigid rotation. Keep it separate from
   // the projected span, which must change when the palm turns edge-on.
-  return { distM: clamp(focalX * (s3dEff / s2d), 0.15, 1.85), palmSpan: s3dFull };
+  return { distM: clamp(distM, 0.15, 1.85), palmSpan: s3dFull };
 }
 
 export function computeRawDepth(imgPts, worldPts, aspectHOverW, focalX = 0.46) {
-  return measurePalm(imgPts, worldPts, aspectHOverW, focalX).distM;
+  return measurePalm(imgPts, palmForPose(imgPts, worldPts, aspectHOverW, focalX, false), aspectHOverW, focalX).distM;
 }
 
 export function compute6DofPose(
@@ -621,8 +685,9 @@ export function compute6DofPose(
   distOverride = null,
   palmRollDeg = 0
 ) {
+  const palm = palmForPose(imgPts, worldPts, aspectHOverW, focalX, cameraOnHmd);
   const { distM, palmSpan } = distOverride === null
-    ? measurePalm(imgPts, worldPts, aspectHOverW, focalX)
+    ? measurePalm(imgPts, palm, aspectHOverW, focalX)
     : { distM: Number(distOverride), palmSpan: null };
 
   const palmUvX = 0.25 * (imgPts[0][0] + imgPts[5][0] + imgPts[9][0] + imgPts[17][0]);
@@ -635,7 +700,7 @@ export function compute6DofPose(
   const ovrIdx = [0, 5, 9, 13, 17];
   const ovrPts = {};
   for (const idx of ovrIdx) {
-    const p = worldPts[idx];
+    const p = palm.points[idx];
     let pt = [p[0], -p[1], p[2] * zSign * rotZScale];
     if (Math.abs(cameraTiltDeg) > 1e-3) {
       pt = rotateVecX(pt, -cameraTiltDeg);
@@ -643,24 +708,7 @@ export function compute6DofPose(
     ovrPts[idx] = pt;
   }
 
-  const mid5_13 = vScale(
-    [
-      ovrPts[5][0] + ovrPts[13][0],
-      ovrPts[5][1] + ovrPts[13][1],
-      ovrPts[5][2] + ovrPts[13][2],
-    ],
-    0.5
-  );
-  const palmMid = vScale(
-    [
-      ovrPts[9][0] + mid5_13[0],
-      ovrPts[9][1] + mid5_13[1],
-      ovrPts[9][2] + mid5_13[2],
-    ],
-    0.5
-  );
-
-  const uUp = vNormalize(vSub(palmMid, ovrPts[0]), [0, 1, 0]);
+  const uUp = vNormalize(vSub(knuckleCenter(ovrPts), ovrPts[0]), [0, 1, 0]);
   let uRight =
     handLabel === "Right"
       ? vNormalize(vSub(ovrPts[17], ovrPts[5]), [1, 0, 0])

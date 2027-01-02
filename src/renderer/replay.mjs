@@ -26,7 +26,10 @@ export class ReplayTracking {
   adjust(key, value) {
     const s = this.settings;
     if (s[key] === value) return;
-    if (key === 'cameraOnHmd') s.mirrorFrame = !value;
+    if (key === 'cameraOnHmd') {
+      s.mirrorFrame = !value;
+      s.invertDepth = false;
+    }
     if (key === 'swapHands') [s.spanLeft, s.spanRight] = [s.spanRight, s.spanLeft];
     s[key] = value;
     if (key === 'cameraOnHmd' || key === 'sourceMirrored' || key === 'lensMode') {
@@ -76,7 +79,8 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
   const mount = el('clipMount'), lens = el('clipLens'), mode = el('clipMode');
   const mirrored = el('clipMirrored'), swap = el('clipSwap'), restore = el('clipReset');
   const rolls = { rollLeft: el('clipRollLeft'), rollRight: el('clipRollRight') };
-  const options = [view, mount, lens, mode, mirrored, swap, restore, ...Object.values(rolls)];
+  const style = el('clipHandStyle'), invertDepth = el('clipInvertDepth');
+  const options = [view, style, mount, lens, mode, mirrored, invertDepth, swap, restore, ...Object.values(rolls)];
   const sourceCtx = source.getContext('2d', { alpha: false });
   const poseCtx = pose.getContext('2d', { alpha: false });
 
@@ -96,7 +100,7 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
     if (!file || open.disabled || dialog.open) return;
     const { settings, attachToHmd, colors } = begin();
     const tracking = new ReplayTracking(settings, attachToHmd);
-    view.value = 'back';
+    view.value = settings.cameraOnHmd ? 'back' : 'mirror';
     for (const [side, marker] of readouts) {
       marker.style.setProperty('--marker', side === 'Left' ? colors.leftHand : colors.rightHand);
     }
@@ -131,6 +135,9 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
       lens.value = s.lensMode;
       mode.value = s.controlMode;
       mirrored.checked = !!s.sourceMirrored;
+      invertDepth.checked = !!s.invertDepth;
+      style.value = s.handStyle ?? 'realistic';
+      style.hidden = s.controlMode !== 'hands';
       swap.checked = !!s.swapHands;
       for (const control of options) control.disabled = disabled;
       for (const [key, select] of Object.entries(rolls)) {
@@ -197,8 +204,13 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
     // Change the angle without rerunning the tracker or advancing the video.
     function paintPose() {
       drawPoseView(poseCtx, tracking.hands.map(h => h.hand), tracking.settings.controlMode,
-        attachToHmd, colors, t, view.value);
+        attachToHmd, colors, t, view.value, [], style.value);
     }
+    style.onchange = () => {
+      if (!last || closed || style.disabled) return;
+      tracking.settings.handStyle = style.value;
+      paintPose();
+    };
     view.onchange = () => {
       if (last && !closed && !view.disabled) paintPose();
     };
@@ -365,7 +377,7 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
         if (['cameraOnHmd', 'sourceMirrored', 'lensMode'].includes(key)) write(status, 'clipRecenter');
       } else {
         tracking.restore();
-        view.value = 'back';
+        view.value = settings.cameraOnHmd ? 'back' : 'mirror';
         write(status, 'replayHint');
       }
       if (wasMirrored !== !!tracking.settings.sourceMirrored) {
@@ -377,7 +389,12 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
         paint();
       }
     }
-    mount.onchange = () => adjust('cameraOnHmd', mount.value === 'hmd');
+    mount.onchange = () => {
+      const mounted = mount.value === 'hmd';
+      if (view.value === (mounted ? 'mirror' : 'back')) view.value = mounted ? 'back' : 'mirror';
+      adjust('cameraOnHmd', mounted);
+    };
+    invertDepth.onchange = () => adjust('invertDepth', invertDepth.checked);
     lens.onchange = () => adjust('lensMode', lens.value);
     mode.onchange = () => adjust('controlMode', mode.value);
     mirrored.onchange = () => adjust('sourceMirrored', mirrored.checked);

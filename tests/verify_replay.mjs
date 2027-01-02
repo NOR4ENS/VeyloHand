@@ -183,7 +183,9 @@ async function openClip() {
   assert.equal(play.disabled, true);
   assert.equal(center.disabled, true);
   assert.equal(view.disabled, true);
-  assert.equal(view.value, 'back');
+  assert.equal(view.value, 'mirror');
+  assert.equal(el('clipHandStyle').value, 'realistic');
+  assert.equal(el('clipInvertDepth').checked, false);
   assert.equal(el('clipLeftHand').style['--marker'], '#eabcdf');
   assert.equal(el('clipRightHand').style['--marker'], '#abcdef');
   checkReadouts(false, false);
@@ -198,7 +200,7 @@ try {
   assert.equal(center.disabled, false);
   video.currentTime = 1.2;
   video.next(0, { mediaTime: 1.2 });
-  await worker.finish();
+  await worker.finish(sample(0.5));
   video.currentTime = 1.5;
   video.next(0, { mediaTime: 1.5 });
   play.onclick();
@@ -223,6 +225,11 @@ try {
   };
   const requests = worker.requests.length, images = drawn.length;
   const originalPose = redraw('back');
+  el('clipHandStyle').value = 'skeleton';
+  el('clipHandStyle').onchange();
+  assert.equal(el('clipHandStyle').value, 'skeleton');
+  assert.equal(el('clipHandStyle').hidden, false);
+  assert.notDeepEqual(redraw('mirror'), originalPose);
   for (const angle of ['front', 'left', 'right', 'top']) {
     assert.notDeepEqual(redraw(angle), originalPose, angle);
   }
@@ -233,6 +240,15 @@ try {
   assert.equal(video.paused, true);
   assert.equal(video.currentTime, 1.2);
   assert.equal(seek.value, '1.2');
+  const beforeDepth = redraw('left');
+  el('clipInvertDepth').checked = true;
+  el('clipInvertDepth').onchange();
+  assert.equal(el('clipInvertDepth').checked, true);
+  assert.notDeepEqual(redraw('left'), beforeDepth);
+  assert.equal(video.currentTime, 1.2);
+  assert.equal(worker.requests.length, requests);
+  assert.equal(el('clipHandStyle').value, 'skeleton');
+  assert.equal(settings.invertDepth, undefined);
   strokes.clear();
   el('clipSwap').checked = true;
   el('clipSwap').onchange();
@@ -265,6 +281,7 @@ try {
   el('clipMode').value = 'wand';
   el('clipMode').onchange();
   assert.equal(el('clipRollLeft').disabled, true);
+  assert.equal(el('clipHandStyle').hidden, true);
   el('clipMount').value = 'hmd';
   el('clipMount').onchange();
   assert.equal(status.key, 'clipRecenter');
@@ -280,7 +297,9 @@ try {
   assert.equal(view.value, 'left');
   el('clipReset').onclick();
   await worker.finish();
-  assert.equal(view.value, 'back');
+  assert.equal(view.value, 'mirror');
+  assert.equal(el('clipHandStyle').value, 'realistic');
+  assert.equal(el('clipInvertDepth').checked, false);
   checkReadouts(false, true);
   assert.equal(drawn.filter(s => s === video).length, reads, 'Compare the original displayed pixels');
   assert.equal(el('clipRollLeft').value, '-71');
@@ -329,6 +348,8 @@ try {
   const previous = worker, firstVideo = video;
   el('replayClose').onclick();
   assert.equal(view.onchange, null);
+  assert.equal(el('clipHandStyle').onchange, null);
+  assert.equal(el('clipInvertDepth').onchange, null);
   assert.equal(previous.terminated, true);
   assert.equal(firstVideo.src, undefined);
   await openClip();

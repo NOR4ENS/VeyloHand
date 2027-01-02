@@ -261,7 +261,11 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
   gap: 8px;
   font-size: 12px;
 }
-.scene-tools { padding: 8px 14px; border-top: 1px solid var(--line); }
+.scene-tools { padding: 8px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.hand-style[hidden] { display: none; }
+.hand-style { flex: none; padding: 2px; }
+.hand-style button { white-space: nowrap; padding: 4px 10px; }
+#clipHandStyle { margin-left: auto; }
 .scene-tools label { white-space: nowrap; color: var(--secondary); }
 .scene-tools select, .clip-title select, .scene-tools .btn {
   width: auto;
@@ -276,7 +280,7 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
   color: var(--ink);
   padding-right: 27px;
 }
-#sceneHint { margin-left: auto; text-align: right; font-size: 12px; text-wrap: balance; }
+#sceneHint { flex: 1 1 148px; margin-left: auto; text-align: right; font-size: 12px; text-wrap: balance; }
 #previewCanvas.scene-active { touch-action: none; cursor: grab; }
 #previewCanvas.scene-active:active { cursor: grabbing; }
 #previewCanvas.has-cubes + .stage-overlay {
@@ -299,7 +303,8 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
   .scene-tools { padding-inline: 10px; gap: 6px; }
   .scene-tools label > span { display: none; }
 }
-@container (max-width: 480px) {
+@container (max-width: 610px) {
+  .scene-tools { justify-content: space-between; }
   #sceneHint { display: none; }
 }
 .center-bar { border-top: 1px solid var(--line); padding-block: 11px 0; }
@@ -481,7 +486,13 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
 }
 .replay-options select { padding-left: 8px; }
 .replay-options label { white-space: nowrap; }
-.replay-options label + label { margin-left: 8px; }
+.replay-options label + label { margin-left: 5px; }
+@media (max-width: 1180px) {
+  .replay-options { justify-content: flex-start; gap: 6px 14px; }
+  .replay-options > div:nth-child(2) { order: 1; width: 100%; flex-wrap: wrap; }
+  .replay-options > div:last-of-type { margin-left: auto; }
+  .replay-views canvas { height: clamp(135px, min(27vw, 94vh - 345px), 448px); }
+}
 #clipReset { color: var(--accent); }
 .replay-controls {
   display: grid;
