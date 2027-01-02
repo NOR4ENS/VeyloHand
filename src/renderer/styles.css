@@ -261,13 +261,20 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
   border-radius: 3px;
   background: color-mix(in srgb, var(--marker) 18%, var(--field));
 }
-.scene-tools:not([hidden]), .scene-tools label, .clip-title {
+.scene-tools:not([hidden]), .scene-tools label, .scene-playback, .clip-title {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
 }
 .scene-tools { padding: 8px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.scene-playback { flex: 0 0 100%; flex-wrap: wrap; }
+#scenePause { min-width: 94px; }
+#sceneSlow[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .hand-style[hidden] { display: none; }
 .hand-style { flex: none; padding: 2px; }
 .hand-style button { white-space: nowrap; padding: 4px 10px; }
@@ -305,9 +312,12 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@container (max-width: 660px) {
+@container (max-width: 710px) {
   .scene-tools { padding-inline: 10px; gap: 6px; }
-  .scene-tools label > span { display: none; }
+  .scene-tools > label > span { display: none; }
+}
+@container (max-width: 570px) {
+  .scene-playback label > span { display: none; }
 }
 @container (max-width: 610px) {
   .scene-tools { justify-content: space-between; }

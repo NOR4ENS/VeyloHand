@@ -624,13 +624,13 @@ function advanceCapture(time) {
   els.centerProgress.value = state.progress;
 }
 
-function resetAllTrackedPose(keepGrips = false) {
-  if (!keepGrips) playground.release();
+function resetAllTrackedPose(interrupted = false) {
+  if (!interrupted) playground.release();
   currentSeenLabels.clear();
   if (capture || centerMessage) setCapture(null);
   for (const hand of Object.values(trackers)) {
-    hand.resetPose();
-    if (keepGrips && hand.gripClicked) markMissing(hand);
+    hand.resetPose({ keepAnchor: interrupted });
+    if (interrupted && (hand.lastUv || hand.gripClicked)) markMissing(hand);
     else {
       hand.samples.length = 0;
       hand.resetInputs();
@@ -1285,7 +1285,9 @@ async function detectFrame(id) {
       if (missingSec >= 0.35) hand.nextReset = nowSec + 0.20;
       sendIdleHandFrame(hand, sideEff, missingSec < 0.35 ? hand.lastCurls : [0, 0, 0, 0, 0]);
     } else if (hand.activeInVr && missingSec >= 1.5 && !sideEff.active) {
-      hand.resetPose();
+      // Power down the device, but a hand returning within this session
+      // still has a last output to blend from. Calibration clears it.
+      hand.resetPose({ keepAnchor: true });
       hand.activeInVr = false;
       window.vrApi.disableHand({ devIdx: hand.deviceIdx, pos: hand.lastPos, quat: hand.lastQuat });
     } else {

@@ -207,12 +207,15 @@ for (const label of ['Left', 'Right']) {
   }
   const scale = LENS_PRESETS.normal.focalX / settings.refDistM;
   const project = points => points.map(([x, y, z]) => [0.5 + scale * x, 0.7 + scale * y / aspect, scale * z]);
-  function observe(image, fit) {
+  function detection(image, fit = image) {
     const xyz = ([x, y, z]) => ({ x, y, z });
-    const result = {
+    return {
       landmarks: [project(image).map(xyz)], worldLandmarks: [fit.map(xyz)],
       handedness: [[{ categoryName: label, score: 1 }]],
     };
+  }
+  function observe(image, fit) {
+    const result = detection(image, fit);
     const trackers = createTrackers();
     // Keep each pose long enough to catch debounced clicks.
     for (let i = 0; i < 6; i++) {
@@ -238,6 +241,113 @@ for (const label of ['Left', 'Right']) {
   }
   const indexBent = open.slice();
   indexBent.splice(6, 3, ...fist.slice(6, 9));
+
+  // Lose the hand, then find it far away, turned and pulling the trigger.
+  // A missing frame and a gap long enough to reset the filters should both
+  // start at the last output, and neither should delay nearby observations.
+  const far = points => detection(points.map(([x, y, z]) => [0.30 - x, -0.14 - y, z]));
+  const distance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+  const angle = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a.reduce((s, v, i) => s + v * b[i], 0))));
+  const read = (trackers, result, t) => trackHands(result, trackers, settings, t, aspect, true)[0];
+  const target = read(createTrackers(), far(indexBent), 1).hand;
+  for (const hz of [15, 30, 60, 120]) for (const gap of [2 / hz, 0.55]) {
+    const trackers = createTrackers();
+    const { hand } = read(trackers, detection(open), 0);
+    const start = hand.lastPalmPos, q = hand.lastQuat;
+    const travel = distance(start, target.lastPalmPos);
+    assert.ok(travel > 0.30 && angle(q, target.lastQuat) > 3);
+    markMissing(hand);
+    const first = read(trackers, far(indexBent), gap);
+    assert.ok(first.reacquiring);
+    assert.deepEqual(first.smoothPos, start);
+    assert.deepEqual(hand.lastQuat, q);
+    assert.deepEqual(hand.samples[0], { ...target.samples[0], time: gap });
+    let remaining = travel, turn = angle(q, target.lastQuat);
+    for (let i = 1; i <= Math.ceil(hz * 0.20); i++) {
+      const sample = read(trackers, far(indexBent), gap + i / hz);
+      const next = distance(sample.smoothPos, target.lastPalmPos);
+      const rotation = angle(hand.lastQuat, target.lastQuat);
+      assert.ok(next <= remaining + 1e-9 && remaining - next < travel / 2);
+      assert.ok(rotation <= turn + 1e-6 && turn - rotation < Math.PI / 2);
+      assert.ok(Math.abs(Math.hypot(...hand.lastQuat) - 1) < 1e-9);
+      if (sample.reacquiring) {
+        assert.equal(sample.gestures.triggerVal, 0);
+        assert.ok(!hand.triggerClicked && !hand.gripClicked && !sample.loco.active);
+      }
+      remaining = next;
+      turn = rotation;
+    }
+    assert.ok(remaining < 1e-6 && turn < 1e-6);
+    assert.ok(!hand.reacquire);
+    for (let i = 1; i <= 3; i++) read(trackers, far(indexBent), gap + 0.21 + i / hz);
+    assert.ok(hand.triggerClicked, 'A deliberate pull works after the transition');
+  }
+  {
+    const trackers = createTrackers();
+    const { hand, smoothPos } = read(trackers, detection(open), 0);
+    markMissing(hand);
+    const nearby = read(trackers, detection(open.map(([x, y, z]) => [x + 0.02, y, z])), 0.06);
+    assert.ok(!nearby.reacquiring && nearby.smoothPos[0] < smoothPos[0]);
+    markMissing(hand);
+    const bad = read(trackers, far(fist), 0.50);
+    assert.equal(bad.gestures.gripVal, 0);
+    assert.deepEqual(bad.smoothPos, nearby.smoothPos);
+    const back = read(trackers, detection(open), 0.54);
+    assert.ok(distance(back.smoothPos, smoothPos) <= distance(nearby.smoothPos, smoothPos));
+    assert.ok(!hand.gripClicked);
+    // Changing calibration mid-transition must discard even the frozen pose.
+    hand.resetPose();
+    markMissing(hand);
+    const fresh = read(trackers, far(indexBent), 0.60);
+    assert.ok(!fresh.reacquiring);
+    assert.deepEqual(fresh.smoothPos, target.lastPalmPos);
+  }
+  {
+    const trackers = createTrackers();
+    read(trackers, detection(fist), 0);
+    const { hand, smoothPos } = read(trackers, detection(fist), 0.04);
+    assert.ok(hand.gripClicked);
+    markMissing(hand);
+    // A single spurious fist at the edge must not create throw velocity
+    // before the three open observations confirm a release.
+    read(trackers, far(fist), 2);
+    for (let i = 1; i <= 3; i++) {
+      assert.deepEqual(read(trackers, far(open), 2 + i / 30).smoothPos, smoothPos);
+      assert.equal(hand.gripClicked, i < 3);
+    }
+    // Intermittent detection after the release must still make progress.
+    for (let i = 1; i <= 5; i++) {
+      markMissing(hand);
+      read(trackers, far(open), 2.1 + i / 15);
+    }
+    assert.ok(!hand.reacquire && distance(hand.lastPalmPos, smoothPos) > 0.30);
+  }
+  for (const hz of [10, 15, 30, 60]) {
+    // Three open observations must release even when alternate frames
+    // drop out. The release still happens at the original grip position.
+    const held = createTrackers();
+    read(held, detection(fist), 0);
+    const initial = read(held, detection(fist), 0.04);
+    for (let i = 1; i <= 3; i++) {
+      markMissing(initial.hand);
+      const sample = read(held, far(open), 0.04 + 2 * i / hz);
+      assert.equal(sample.hand.gripClicked, i < 3, 'Intermittent release at ' + hz + ' fps');
+      assert.deepEqual(sample.smoothPos, initial.smoothPos);
+    }
+    const trackers = createTrackers();
+    const { hand } = read(trackers, detection(open), 0);
+    let remaining = distance(hand.lastPalmPos, target.lastPalmPos);
+    for (let i = 1; i <= hz; i++) {
+      markMissing(hand);
+      read(trackers, far(open), 2 * i / hz);
+      const next = distance(hand.lastPalmPos, target.lastPalmPos);
+      assert.ok(next <= remaining + 1e-6 && remaining - next < 0.15);
+      remaining = next;
+    }
+    assert.ok(!hand.reacquire && remaining < 1e-6, 'Alternating misses stalled recovery at ' + hz + ' fps');
+  }
+  console.log('TEST_HAND_RETURN_OK', label);
+
   const reversed = indexBent.map(([x, y, z]) => [-x, y, z]);
   const collapsed = fist.map(([x, y, z]) => [x * 0.25, y * 0.5, z]);
   for (const fit of [collapsed, reversed]) {

@@ -5,10 +5,12 @@ import { CubeScene, MAX_CUBES } from './cubeScene.mjs';
 // The playground has no handle to the tracking bridge or saved settings.
 export function initPlayground({ document, canvas, write, redraw }) {
   const el = id => document.getElementById(id);
-  const tools = el('sceneTools'), select = el('sceneView');
+  const tools = el('sceneTools'), select = el('sceneView'), scenario = el('sceneScenario');
+  const togglePause = el('scenePause'), step = el('sceneStep'), slow = el('sceneSlow');
   const add = el('addCube'), clear = el('clearCubes'), hint = el('sceneHint');
   const scene = new CubeScene();
   let active = false, canGrab = false, drag = null, view = 'back';
+  let paused = false, slowMotion = false;
   let camera = createCamera(view);
   const win = document.defaultView;
   let frame = null, lastStep = 0, lastPaint = -Infinity;
@@ -17,16 +19,16 @@ export function initPlayground({ document, canvas, write, redraw }) {
   // The camera stream can be off or stalled. Only run while something is
   // moving and share the 30 fps preview budget with ordinary tracking paints.
   function animate() {
-    if (frame !== null || !win || !active || document.hidden || !scene.moving) return;
+    if (frame !== null || !win || !active || paused || document.hidden || !scene.moving) return;
     lastStep = performance.now();
     frame = win.requestAnimationFrame(tick);
   }
   function tick() {
     frame = null;
-    if (!active || document.hidden || !scene.cubes.length) return;
+    if (!active || paused || document.hidden || !scene.cubes.length) return;
     const now = performance.now();
     if (scene.moving) {
-      scene.step((now - lastStep) / 1000);
+      scene.step((now - lastStep) / 1000 * (slowMotion ? 0.25 : 1));
       lastStep = now;
     }
     // A held cube can wake and settle on every detector frame. Defer its
@@ -37,22 +39,23 @@ export function initPlayground({ document, canvas, write, redraw }) {
     }
     if (scene.moving || lastPaint < lastStep) frame = win.requestAnimationFrame(tick);
   }
-  function pause() {
+  function cancelFrame() {
     if (frame !== null) win.cancelAnimationFrame(frame);
     frame = null;
   }
-  document.addEventListener?.('visibilitychange', () => document.hidden ? pause() : animate());
+  document.addEventListener?.('visibilitychange', () => document.hidden ? cancelFrame() : animate());
 
   function refresh() {
     const count = scene.cubes.length;
     tools.hidden = !active;
     add.disabled = count >= MAX_CUBES;
     clear.disabled = count === 0;
+    if (togglePause) write(togglePause, paused ? 'sceneResume' : 'scenePause');
+    if (step) step.disabled = !paused || !scene.moving;
     canvas.classList.toggle('scene-active', active);
     canvas.classList.toggle('has-cubes', active && count > 0);
     const help = count === 0 ? 'orbitHelp' : canGrab ? 'grabHelp' : 'mouseHelp';
-    write(hint, help);
-    if (add.disabled) write(hint, 'cubeLimit');
+    write(hint, paused ? 'scenePausedHint' : add.disabled ? 'cubeLimit' : help);
   }
   function endDrag(throwing = false) {
     canvas.style.cursor = '';
@@ -72,7 +75,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
     if (!enabled || (canGrab && !gestures)) release();
     active = enabled;
     canGrab = gestures;
-    if (!active) pause();
+    if (!active) cancelFrame();
     else animate();
     refresh();
   }
@@ -87,13 +90,45 @@ export function initPlayground({ document, canvas, write, redraw }) {
     setView(next);
   }
   select.addEventListener('change', () => setDefaultView(select.value));
+  function loadScenario(name) {
+    endDrag();
+    cancelFrame();
+    const selected = scene.loadScenario(name);
+    if (scenario) scenario.value = selected;
+    refresh();
+    redraw();
+    animate();
+    return selected;
+  }
+  scenario?.addEventListener('change', () => loadScenario(scenario.value));
+  el('sceneRestart')?.addEventListener('click', () => loadScenario(scenario.value));
+  togglePause?.addEventListener('click', () => {
+    paused = !paused;
+    if (paused) {
+      cancelFrame();
+      endDrag();
+      scene.pause();
+    } else animate();
+    refresh();
+    redraw();
+  });
+  step?.addEventListener('click', () => {
+    if (!active || !paused || !scene.moving) return;
+    scene.step(1 / 30);
+    refresh();
+    redraw();
+  });
+  slow?.addEventListener('click', () => {
+    slowMotion = !slowMotion;
+    slow.setAttribute('aria-pressed', String(slowMotion));
+  });
   add.addEventListener('click', () => {
     if (active && scene.spawn()) { refresh(); redraw(); animate(); }
   });
   clear.addEventListener('click', () => {
     endDrag();
     scene.clear();
-    pause();
+    cancelFrame();
     refresh();
     redraw();
   });
@@ -107,7 +142,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
     if (!active || drag || (!rotate && event.button !== 0)) return;
     const pixel = canvasPixel(canvas, event);
     if (!inside(pixel)) return;
-    const cube = camera.pick(pixel, scene.cubes);
+    const cube = !paused && camera.pick(pixel, scene.cubes);
     if (rotate && !cube) return;
     if (cube && !scene.beginDrag(cube)) return;
     const origin = cube ? camera.project(cube.center) : pixel;
@@ -126,7 +161,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
     if (!active) return;
     const pixel = canvasPixel(canvas, event);
     if (!drag) {
-      const cube = inside(pixel) && camera.pick(pixel, scene.cubes);
+      const cube = !paused && inside(pixel) && camera.pick(pixel, scene.cubes);
       canvas.style.cursor = cube ? (cube.heldBy ? 'not-allowed' : 'move') : '';
       return;
     }
@@ -159,7 +194,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
     });
   }
   canvas.addEventListener('wheel', event => {
-    if (!active || event.deltaY === 0 || (drag && !drag.cube)) return;
+    if (!active || paused || event.deltaY === 0 || (drag && !drag.cube)) return;
     const pixel = canvasPixel(canvas, event);
     const cube = drag?.cube || (inside(pixel) && camera.pick(pixel, scene.cubes));
     if (!cube || (!drag && !scene.beginDrag(cube))) return;
@@ -174,10 +209,10 @@ export function initPlayground({ document, canvas, write, redraw }) {
   }, { passive: false });
 
   function update(hands, attached) {
-    if (!active || !scene.cubes.length || !canGrab) return;
+    if (!active || paused || !scene.cubes.length || !canGrab) return;
     const base = attached ? -0.18 : 1.15;
-    scene.update(hands.map(({ hand, smoothPos: [x, y, z], heldPose }) => ({
-      label: hand.label, center: [x, y - base, z], quat: hand.lastQuat, heldPose,
+    scene.update(hands.map(({ hand, smoothPos: [x, y, z], heldPose, reacquiring }) => ({
+      label: hand.label, center: [x, y - base, z], quat: hand.lastQuat, heldPose, reacquiring,
       closed: hand.gripClicked, closing: hand.gripOnFrames > 0,
     })));
     animate();
@@ -186,6 +221,6 @@ export function initPlayground({ document, canvas, write, redraw }) {
     scene.releaseHand(label);
     animate();
   }
-  return { sync, update, release, releaseHand, painted, setDefaultView,
+  return { sync, update, release, releaseHand, painted, setDefaultView, loadScenario,
     get view() { return view; }, get cubes() { return scene.cubes; } };
 }

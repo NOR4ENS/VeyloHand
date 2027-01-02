@@ -83,8 +83,8 @@ function moveAxis(cubes, body, axis, distance, drive = null) {
   // or another stack cannot force either body through the floor.
   if (drive) {
     if (dynamic && (axis !== 1 || dir > 0)) {
-      const speed = Math.min(MAX_SPEED, Math.abs(drive[axis]));
-      hit.velocity[axis] = dir * Math.max(dir * hit.velocity[axis], speed);
+      const speed = Math.min(MAX_SPEED, dir * drive[axis]);
+      if (speed > 0) hit.velocity[axis] = dir * Math.max(dir * hit.velocity[axis], speed);
     }
     return;
   }
@@ -110,9 +110,11 @@ function moveAxis(cubes, body, axis, distance, drive = null) {
   }
 }
 
-export function moveHeld(cubes, cube, target, elapsed) {
+export function moveHeld(cubes, cube, target, elapsed, lastTarget = cube.center) {
   const delta = target.map((x, i) => x - cube.center[i]);
-  const drive = delta.map(n => n / Math.max(1 / 120, elapsed));
+  // Contact can leave the box behind its target. Only fresh movement of
+  // the hand or pointer into the obstacle should transfer momentum.
+  const drive = target.map((x, i) => (x - lastTarget[i]) / Math.max(1 / 120, elapsed));
   // Lift before crossing another box, lower after clearing it.
   for (const i of delta[1] > 0 ? [1, 0, 2] : [0, 2, 1]) {
     moveAxis(cubes, cube, i, delta[i], drive);

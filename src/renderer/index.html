@@ -224,6 +224,23 @@
           <button type="button" id="addCube" class="btn btn-accent" data-i18n="addCube" data-i18n-title="cubeHelp">+ Cube</button>
           <button type="button" id="clearCubes" class="btn btn-secondary" data-i18n="clearCubes" disabled>Clear</button>
           <span class="hint-text" id="sceneHint" data-i18n="orbitHelp">Drag the background to rotate the view.</span>
+          <div class="scene-playback">
+            <label>
+              <span data-i18n="sceneScenario">Test scene</span>
+              <select id="sceneScenario" aria-label="Test scene" data-i18n-title="sceneScenarioHelp">
+                <option value="free" data-i18n="scenarioFree">Free play</option>
+                <option value="collision" data-i18n="scenarioCollision">Collision</option>
+                <option value="stack" data-i18n="scenarioStack">Stack</option>
+                <option value="knockdown" data-i18n="scenarioKnockdown">Knockdown</option>
+                <option value="throw" data-i18n="scenarioThrow">Throw</option>
+                <option value="spin" data-i18n="scenarioSpin">Spin</option>
+              </select>
+            </label>
+            <button type="button" id="sceneRestart" class="btn btn-secondary" data-i18n="sceneRestart" data-i18n-title="sceneRestartHelp">Restart</button>
+            <button type="button" id="scenePause" class="btn btn-secondary" data-i18n="scenePause" data-i18n-title="scenePauseHelp">Pause</button>
+            <button type="button" id="sceneStep" class="btn btn-secondary" data-i18n="sceneStep" data-i18n-title="sceneStepHelp" disabled>Step</button>
+            <button type="button" id="sceneSlow" class="btn btn-secondary" aria-pressed="false" aria-label="Quarter speed" data-i18n-title="sceneSlowHelp">¼×</button>
+          </div>
         </div>
         <div class="center-bar">
           <div class="center-state">

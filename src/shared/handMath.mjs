@@ -387,7 +387,9 @@ export class HandTrackerState {
     this.vmtEnableCode = vmtEnableCode;
 
     this.xyFilter = new OneEuroFilterVec();
-    this.zFilter = new OneEuroFilterVec();
+    // Even a confirmed change in palm scale can be a bad depth fit.
+    // Bound the filter input per update without limiting lateral swipes.
+    this.zFilter = new OneEuroFilterVec({ maxStep: 0.14 });
     this.lastMeasurement = null;
     this.pendingJump = null;
     this.curlFilter = new OneEuroFilterVec({ minCutoff: 3.2, beta: 0.18 });
@@ -402,9 +404,11 @@ export class HandTrackerState {
     this.lastGripVal = 0;
     this.resumingGrip = false;
     this.lastPalmPos = null;
+    this.reacquire = null;
     this.aimState = null;
     this.lastUv = null;
     this.labelConflictSince = null;
+    this.identity = null;
 
     this.triggerClicked = false;
     this.trigOnFrames = 0;
@@ -482,11 +486,21 @@ export class HandTrackerState {
         return [...this.xyFilter.xPrev, this.zFilter.xPrev[0]];
       }
     }
-    this.pendingJump = null;
-    this.lastMeasurement = position.slice();
     // XY и Z фильтруются параллельно. Шум глубины не ускоряет движение по XY.
     const xy = this.xyFilter.filter([position[0], position[1]], nowSec);
-    const z = this.zFilter.filter([position[2]], nowSec);
+    let depth = position[2];
+    // Dampen only the part unsupported by the previous observation.
+    // A large jump already confirmed above must not be delayed twice.
+    if (this.lastMeasurement && !this.pendingJump && nowSec - this.zFilter.tPrev <= 0.12) {
+      const previous = this.zFilter.xPrev[0];
+      const delta = depth - previous;
+      const confirmed = Math.max(0, (this.lastMeasurement[2] - previous) * Math.sign(delta));
+      const excess = Math.max(0, Math.abs(delta) - 1.6 * confirmed - 0.005);
+      depth -= 0.75 * Math.sign(delta) * excess;
+    }
+    this.pendingJump = null;
+    this.lastMeasurement = position.slice();
+    const z = this.zFilter.filter([depth], nowSec);
     return [xy[0], xy[1], z[0]];
   }
 
@@ -502,16 +516,18 @@ export class HandTrackerState {
     this.joyClick = false;
   }
 
-  resetPose() {
+  resetPose({ keepIdentity = false, keepAnchor = false } = {}) {
     this.aimState = null;
+    this.reacquire = null;
     this.xyFilter.reset();
     this.zFilter.reset();
     this.lastMeasurement = null;
     this.pendingJump = null;
     this.labelConflictSince = null;
+    if (!keepIdentity) this.identity = null;
     this.quatFilter.reset();
     this.pinchFilter.reset();
-    this.lastUv = null;
+    if (!keepAnchor) this.lastUv = null;
     this.resetLocomotion();
   }
 
@@ -691,7 +707,7 @@ function rotationPalm(img, world, aspect) {
 // Both a collapsed world Z and a stale upright fit would then point up.
 // Use the visible knuckle width as a ruler only in this foreshortened pose.
 function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
-  const result = { points: world, widthWeight: 0, widthDistance: 0 };
+  const result = { points: world, world, widthWeight: 0, widthDistance: 0 };
   if (!img[13]) return result; // A distance override can omit this landmark.
   const width = Math.hypot(img[5][0] - img[17][0], (img[5][1] - img[17][1]) * aspect);
   if (width < 1e-5) return result;
@@ -719,6 +735,13 @@ function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
   const residual = Math.hypot(dx + rx * sign * 1.4, dy + ry * sign * 1.4);
   const support = Math.max(edgeOn, depthCue) * clamp((0.55 - residual) / 0.25, 0, 1);
   const ratio = rawRatio - support * Math.max(0, rawRatio - residual);
+  // A lagging pitch fit can already bias reach before the hand looks
+  // horizontal. The knuckle row is still a useful ruler if it is not
+  // itself turned away. Fade it out when the two depth estimates agree.
+  const across = clamp((0.65 - skew) / 0.4, 0, 1);
+  const lag = clamp((Math.abs(imageZ) - Math.abs(dz) / span - 0.12) / 0.28, 0, 1);
+  result.widthDistance = focalX * span / width;
+  result.widthWeight = across * lag * clamp((Math.abs(imageZ) - 0.25) / 0.40, 0, 1);
   // Apply the length cutoff only after accounting for perspective.
   if (ratio >= 1.3) return result;
   const shortAxis = clamp((0.8 - ratio) / 0.25, 0, 1);
@@ -732,8 +755,7 @@ function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
   const depthRatio = Math.abs(dz) / inferred;
   const error = Math.max(1 - depthRatio, (projected - ratio) * clamp((1.1 - depthRatio) / 0.35, 0, 1));
   const weight = evidence * clamp((error - 0.2) / 0.4, 0, 1);
-  result.widthWeight = Math.max(weight, edgeOn) * shortAxis * clamp((0.65 - skew) / 0.4, 0, 1);
-  result.widthDistance = focalX * span / width;
+  result.widthWeight = Math.max(result.widthWeight, across * Math.max(weight, edgeOn) * shortAxis);
   if (!weight) return result;
   // Undo perspective before inferring the wrist. In units of knuckle
   // width the true palm axis is [dx + rx*t, dy + ry*t, t], where (rx,ry)
@@ -748,31 +770,53 @@ function palmForPose(img, world, aspect, focalX, cameraOnHmd) {
   return result;
 }
 
-function measurePalm(imgPts, { points: worldPts, widthWeight, widthDistance }, aspectHOverW, focalX) {
-  let s2dSq = 0.0;
-  let s3dProjSq = 0.0;
-  let s3dFullSq = 0.0;
+// A joint at relative depth z lies on the ray r at (D + z) * r.
+// For each palm edge, W = D * I + k * P, where I is the ray difference,
+// W the model XY edge and P the difference of z * r. Fit the common center
+// depth D and perspective strength k together. A cropped detector can return
+// an almost orthographic fit (k near 0), even on a wide-angle camera.
+function measurePalm(img, { points, world, widthWeight, widthDistance }, aspect, focalX) {
+  const centerZ = (world[0][2] + world[5][2] + world[9][2] + world[17][2]) / 4;
+  let ii = 0, iw = 0, ip = 0, ww = 0, wp = 0, pp = 0;
   for (const [i, j] of PALM_PAIRS) {
-    const du = imgPts[i][0] - imgPts[j][0];
-    const dv = (imgPts[i][1] - imgPts[j][1]) * aspectHOverW;
-    s2dSq += du * du + dv * dv;
-
-    const dwx = worldPts[i][0] - worldPts[j][0];
-    const dwy = worldPts[i][1] - worldPts[j][1];
-    const dwz = worldPts[i][2] - worldPts[j][2];
-    s3dProjSq += dwx * dwx + dwy * dwy;
-    s3dFullSq += dwx * dwx + dwy * dwy + dwz * dwz;
+    const zi = world[i][2] - centerZ, zj = world[j][2] - centerZ;
+    for (let axis = 0; axis < 2; axis++) {
+      const scale = (axis === 0 ? 1 : aspect) / focalX;
+      const u = (img[i][axis] - 0.5) * scale, v = (img[j][axis] - 0.5) * scale;
+      const ray = u - v, shift = zi * u - zj * v;
+      const edge = world[i][axis] - world[j][axis];
+      ii += ray * ray;
+      iw += ray * edge;
+      ip += ray * shift;
+      ww += edge * edge;
+      wp += edge * shift;
+      pp += shift * shift;
+    }
   }
-
-  const s2d = Math.sqrt(Math.max(s2dSq, 1e-8));
-  const s3dProj = Math.sqrt(Math.max(s3dProjSq, 1e-8));
-  const s3dFull = Math.sqrt(Math.max(s3dFullSq, 1e-8));
-  const s3dEff = Math.max(s3dProj, 0.58 * s3dFull);
-  const range = focalX * s3dEff / s2d;
-  const distM = range + widthWeight * (widthDistance - range);
-  // The 3D span is invariant to a rigid rotation. Keep it separate from
-  // the projected span, which must change when the palm turns edge-on.
-  return { distM: clamp(distM, 0.15, 1.85), palmSpan: s3dFull };
+  ii = Math.max(ii, 1e-8);
+  // Only the component perpendicular to I distinguishes a change in
+  // perspective from a real reach. Clamp when that direction is ambiguous.
+  const shiftSq = Math.max(1e-12, pp - ip * ip / ii);
+  const k = clamp((wp - iw * ip / ii) / shiftSq, 0, 1);
+  const projectedSq = Math.max(1e-10, ww - 2 * k * wp + k * k * pp);
+  const depth = (iw - k * ip) / ii;
+  const errorSq = Math.max(0, projectedSq - ii * depth * depth);
+  // Only compensate the part of the perspective shift that stands out
+  // above the residual. Near the optical axis noisy Z often fits either
+  // projection equally well. Prefer the stable length estimate there.
+  const signalSq = Math.max(0.025 ** 2 * projectedSq, k * k * shiftSq);
+  const trust = depth > 0 ? signalSq / (signalSq + 4 * errorSq) : 0;
+  // Reorienting a lagging wrist should not resize a calibrated hand.
+  // Only recover scale as well if the original 3D palm actually collapsed.
+  let span = palmSpan(world);
+  if (points !== world) {
+    const recovered = palmSpan(points);
+    span += clamp((0.93 - span / recovered) / 0.18, 0, 1) * (recovered - span);
+  }
+  const fallback = Math.sqrt(Math.max(ww, (0.58 * span) ** 2) / ii);
+  const range = fallback + widthWeight * (widthDistance - fallback);
+  const distM = range + trust * (depth - range);
+  return { distM: clamp(distM, 0.15, 1.85), palmSpan: span };
 }
 
 export function computeRawDepth(imgPts, worldPts, aspectHOverW, focalX = 0.46) {
@@ -864,9 +908,9 @@ export function compute6DofPose(
   return { camX, camY, distM, palmSpan, quat, palmFacing };
 }
 
-function uvDist(a, b) {
+function uvDist(a, b, aspect = 1) {
   if (!a || !b) return 99.0;
-  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+  return Math.hypot(a[0] - b[0], (a[1] - b[1]) * aspect);
 }
 
 // @mediapipe/tasks-vision HandLandmarker возвращает метки с точки зрения незеркального кадра
@@ -895,150 +939,179 @@ function samePalm(a, b, aspect) {
   return error < 5 * (0.20 * length) ** 2;
 }
 
+// Compare the projected wrist and knuckle axes with the previous observation,
+// never with a fixed left/right winding. A hand can show either face. At a
+// grazing angle a label change needs confirmation once the palm opens up.
+function identityPalm(lm, aspect) {
+  if (!lm?.[0] || !lm[5] || !lm[9] || !lm[17]) return null;
+  const x = lm[9].x - lm[0].x, y = (lm[9].y - lm[0].y) * aspect;
+  const u = lm[17].x - lm[5].x, v = (lm[17].y - lm[5].y) * aspect;
+  const scale = Math.hypot(x, y, u, v);
+  if (!(scale > 1e-5)) return null;
+  return {
+    x: x / scale, y: y / scale, u: u / scale, v: v / scale,
+    edge: Math.abs(x * v - y * u) < 0.28 * scale * scale,
+  };
+}
+
+function palmChange(a, b) {
+  return a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.u - b.u, a.v - b.v) : 0;
+}
+
+// Short prediction only for association, never for the reported controller.
+// Ignore history from rejected measurements, stale tracks or playback seeks.
+function matchCost(hand, d, palm, nowSec, aspect, maxLead = 0.18) {
+  const dt = nowSec - hand.lastSeenTime;
+  const dist = uvDist(hand.lastUv, d.uv, aspect);
+  const prev = hand.identity;
+  if (!prev || prev.time !== hand.lastSeenTime || dt <= 0 || dt > 0.14) return dist;
+  const lead = Math.min(dt, 0.075, maxLead / Math.max(0.001, Math.hypot(prev.vx, prev.vy * aspect)));
+  const predicted = [hand.lastUv[0] + lead * prev.vx, hand.lastUv[1] + lead * prev.vy];
+  return 0.2 * dist + 0.8 * uvDist(predicted, d.uv, aspect)
+    + 0.065 * palmChange(prev.palm, palm);
+}
+
+function rememberMatch(hand, uv, palm, nowSec, tentative = null) {
+  if (!hand || !uv) return;
+  const dt = nowSec - hand.lastSeenTime;
+  let vx = 0, vy = 0;
+  if (hand.lastUv && dt > 0 && dt <= 0.10) {
+    const prev = hand.identity?.time === hand.lastSeenTime ? hand.identity : null;
+    const weight = prev ? 0.7 : 1;
+    const rate = weight / Math.max(dt, 1 / 120);
+    vx = rate * (uv[0] - hand.lastUv[0]) + (1 - weight) * (prev?.vx ?? 0);
+    vy = rate * (uv[1] - hand.lastUv[1]) + (1 - weight) * (prev?.vy ?? 0);
+  }
+  hand.identity = { time: nowSec, vx, vy, palm, tentative };
+}
+
+function singleLabel(d, palm, trackers, nowSec, aspect) {
+  const label = d.rawLabel === 'Left' ? 'Left' : 'Right';
+  const other = label === 'Left' ? 'Right' : 'Left';
+  const cand = trackers?.[label], prev = trackers?.[other];
+  if (cand) cand.labelConflictSince = null;
+  if (!prev || !cand) return label;
+  const gap = nowSec - prev.lastSeenTime;
+  const distance = prev.lastUv ? matchCost(prev, d, palm, nowSec, aspect) : Infinity;
+  const recent = cand.lastUv && nowSec - cand.lastSeenTime < 0.40;
+  const rawCost = recent ? matchCost(cand, d, palm, nowSec, aspect) : Infinity;
+  if (prev.missing && cand.missing && gap > 0.14 && distance > 0.16 && d.score >= 0.85) {
+    prev.labelConflictSince = null;
+    return label;
+  }
+  // A sustained mislabel on the surviving hand must not open the other
+  // controller's frozen grip. Once both tracks break, accept the returning
+  // hand's own label immediately, even if it comes back open.
+  if (cand.missing && cand.gripClicked) {
+    prev.labelConflictSince = null;
+    if (prev.missing) return label;
+    if (gap < 0.20 && rawCost + 0.05 >= distance &&
+        Math.min(distance, uvDist(d.uv, prev.lastUv, aspect)) < 0.12) return other;
+  }
+  if (gap < 0.40 && distance < 0.16 && recent && distance + 0.05 < rawCost) {
+    prev.labelConflictSince = null;
+    return other;
+  }
+  if (gap >= 0.40 || distance >= 0.22 || (recent && (!cand.missing || rawCost <= distance))) {
+    prev.labelConflictSince = null;
+    return label;
+  }
+  if (palm?.edge) {
+    prev.labelConflictSince = null;
+    return other;
+  }
+  // Allow a genuine initial error to recover on a sustained, clear view.
+  // Keep the shorter fallback for detections with no landmark context.
+  prev.labelConflictSince ??= nowSec;
+  const holdSec = palm ? (d.score >= 0.85 ? 0.24 : 0.50) : (d.score >= 0.85 ? 0.10 : 0.25);
+  if (nowSec - prev.labelConflictSince < holdSec) return other;
+  prev.labelConflictSince = null;
+  return label;
+}
+
 export function assignHandDetections(detections, trackers, nowSec, swapHands = false, aspect = 1) {
   if (!Array.isArray(detections)) detections = [];
-  if (detections.length === 2) {
-    const [a, b] = detections;
-    const left = trackers?.Left, right = trackers?.Right;
-    const bothRecent = left?.lastUv && right?.lastUv &&
-      nowSec - left.lastSeenTime < 0.4 && nowSec - right.lastSeenTime < 0.4;
-    if (!bothRecent && samePalm(a, b, aspect)) {
-      detections = [b.score > a.score ? b : a];
-    } else if (bothRecent && uvDist(a.uv, b.uv) < 0.06 && uvDist(left.lastUv, right.lastUv) > 0.25) {
-      const dl = Math.max(uvDist(a.uv, left.lastUv), uvDist(b.uv, left.lastUv));
-      const dr = Math.max(uvDist(a.uv, right.lastUv), uvDist(b.uv, right.lastUv));
-      if (Math.min(dl, dr) < 0.10 && Math.max(dl, dr) > 0.25) {
-        detections = [b.score > a.score ? b : a];
+  const left = trackers?.Left, right = trackers?.Right;
+  const recent = h => h?.lastUv && nowSec - h.lastSeenTime < 0.40;
+  const bothRecent = recent(left) && recent(right);
+  let [a, b] = detections;
+  let pa = identityPalm(a?.lm, aspect);
+  const pb = identityPalm(b?.lm, aspect);
+  if (a && b) {
+    // With two established tracks, distinct knuckle directions can still
+    // identify a fast crossing that would otherwise look like a double fit.
+    let duplicate = !bothRecent && samePalm(a, b, aspect);
+    const unreliableAxes = (pa?.edge || pb?.edge) && a.rawLabel === b.rawLabel;
+    if (bothRecent && (unreliableAxes || palmChange(pa, pb) < 0.50) && uvDist(a.uv, b.uv, aspect) < 0.06 &&
+        uvDist(left.lastUv, right.lastUv, aspect) > 0.25) {
+      const farthest = h => Math.max(uvDist(a.uv, h.lastUv, aspect), uvDist(b.uv, h.lastUv, aspect));
+      const dl = farthest(left), dr = farthest(right);
+      duplicate = Math.min(dl, dr) < 0.10 && Math.max(dl, dr) > 0.25;
+    }
+    if (duplicate) {
+      if (b.score > a.score) { a = b; pa = pb; }
+      b = null;
+    }
+  }
+  if (!a || b) {
+    if (left) left.labelConflictSince = null;
+    if (right) right.labelConflictSince = null;
+  }
+  if (!a) return [];
+  if (!b) {
+    const label = singleLabel(a, pa, trackers, nowSec, aspect);
+    rememberMatch(trackers?.[label], a.uv, pa, nowSec);
+    return [{ ...a, label }];
+  }
+
+  let aIsLeft, tentative = null, corrected = false;
+  const clearPair = a.rawLabel !== b.rawLabel && a.score >= 0.85 && b.score >= 0.85 &&
+    pa && pb && !pa.edge && !pb.edge;
+  if (bothRecent) {
+    // A shaky classification must not outweigh two consistent trajectories.
+    const penalty = (d, palm) => palm?.edge ? 0.005 : 0.055 * clamp(((d.score ?? 0.8) - 0.5) * 2, 0, 1);
+    // At contact a reversal looks like a crossing to a velocity predictor.
+    // Trust two clear palm fits over a long extrapolation in that case.
+    const maxLead = clearPair && uvDist(left.lastUv, right.lastUv, aspect) < 0.065 ? 0.055 : 0.18;
+    const cost = (h, label, d, palm) => matchCost(h, d, palm, nowSec, aspect, maxLead)
+      + (d.rawLabel === label ? 0 : penalty(d, palm));
+    const direct = cost(left, 'Left', a, pa) + cost(right, 'Right', b, pb);
+    const crossed = cost(right, 'Right', a, pa) + cost(left, 'Left', b, pb);
+    aIsLeft = direct <= crossed;
+    // Screen order at startup and a crossing hidden by an occlusion can
+    // both leave an inverted pair. Require sustained, unambiguous labels
+    // before correcting a provisional match. Never exchange active grips.
+    const provisional = left.identity?.tentative && right.identity?.tentative;
+    if (provisional || left.missing || right.missing) {
+      if (!clearPair || left.gripClicked || right.gripClicked) {
+        tentative = {};
+      } else if (aIsLeft !== (a.rawLabel === 'Left')) {
+        const since = left.missing || right.missing ? nowSec : provisional?.since ?? nowSec;
+        if (nowSec - since >= 0.24) {
+          aIsLeft = a.rawLabel === 'Left';
+          corrected = true;
+        } else tentative = { since };
       }
     }
-  }
-  if (detections.length !== 1) {
-    if (trackers?.Left) trackers.Left.labelConflictSince = null;
-    if (trackers?.Right) trackers.Right.labelConflictSince = null;
-  }
-  if (detections.length === 0) {
-    return [];
-  }
-
-  if (detections.length === 1) {
-    const d = detections[0];
-    let label = d.rawLabel === 'Left' ? 'Left' : 'Right';
-    const other = label === 'Left' ? 'Right' : 'Left';
-    const cand = trackers && trackers[label];
-    const prev = trackers && trackers[other];
-    if (cand) cand.labelConflictSince = null;
-    // A sustained mislabel on the surviving hand must not open the other
-    // controller's frozen grip. Once the visible track breaks, accept the
-    // returning hand's own label immediately, even if it comes back open.
-    if (cand?.missing && cand.gripClicked && prev) {
-      prev.labelConflictSince = null;
-      if (prev.missing) return [{ ...d, label }];
-      if (nowSec - prev.lastSeenTime < 0.20 && uvDist(d.uv, prev.lastUv) < 0.12) {
-        return [{ ...d, label: other }];
-      }
+  } else {
+    // One hand → two. Preserve a continuing hand even when the hands are
+    // crossed and the detector gives both the same label.
+    const known = recent(left) ? left : recent(right) ? right : null;
+    if (known) {
+      const da = matchCost(known, a, pa, nowSec, aspect), db = matchCost(known, b, pb, nowSec, aspect);
+      if (Math.min(da, db) < 0.16 && Math.abs(da - db) >= 0.08) aIsLeft = (da < db) === (known === left);
     }
-    // Two hands → one. Do not move the missing controller onto the surviving
-    // palm because of a transient label error. That would give both trackers
-    // the same lastUv and could swap them for the rest of the session.
-    if (prev?.lastUv && cand?.lastUv && nowSec - prev.lastSeenTime < 0.40 &&
-        nowSec - cand.lastSeenTime < 0.40 && uvDist(d.uv, prev.lastUv) < 0.16 &&
-        uvDist(d.uv, prev.lastUv) + 0.08 < uvDist(d.uv, cand.lastUv)) {
-      prev.labelConflictSince = null;
-      return [{ ...d, label: other }];
+    if (aIsLeft === undefined) {
+      aIsLeft = a.rawLabel !== b.rawLabel ? a.rawLabel === 'Left'
+        : ((a.uv?.[0] ?? 0) <= (b.uv?.[0] ?? 1)) !== swapHands;
     }
-    if (
-      cand &&
-      prev &&
-      (!cand.lastUv || nowSec - cand.lastSeenTime > 0.35) &&
-      nowSec - prev.lastSeenTime < 0.40 &&
-      prev.lastUv &&
-      uvDist(d.uv, prev.lastUv) < 0.22
-    ) {
-      // lastSeenTime обновляется и на спорных кадрах. Ограничиваем именно
-      // непрерывный конфликт, чтобы первая ошибка не закреплялась навсегда.
-      prev.labelConflictSince ??= nowSec;
-      const holdSec = d.score >= 0.85 ? 0.10 : 0.25;
-      if (nowSec - prev.labelConflictSince < holdSec) {
-        label = other;
-      } else {
-        prev.labelConflictSince = null;
-      }
-    } else if (prev) {
-      prev.labelConflictSince = null;
-    }
-    return [{ ...d, label }];
+    // The first hand alone may already have been misclassified.
+    if (!clearPair || aIsLeft !== (a.rawLabel === 'Left')) tentative = {};
   }
-
-  const d0 = detections[0];
-  const d1 = detections[1];
-  const l = trackers && trackers.Left;
-  const r = trackers && trackers.Right;
-
-  if (
-    l &&
-    r &&
-    nowSec - l.lastSeenTime < 0.40 &&
-    nowSec - r.lastSeenTime < 0.40 &&
-    l.lastUv &&
-    r.lastUv
-  ) {
-    const costA =
-      uvDist(d0.uv, l.lastUv) +
-      uvDist(d1.uv, r.lastUv) +
-      (d0.rawLabel !== 'Left' ? 0.08 : 0.0) +
-      (d1.rawLabel !== 'Right' ? 0.08 : 0.0);
-    const costB =
-      uvDist(d0.uv, r.lastUv) +
-      uvDist(d1.uv, l.lastUv) +
-      (d0.rawLabel !== 'Right' ? 0.08 : 0.0) +
-      (d1.rawLabel !== 'Left' ? 0.08 : 0.0);
-    if (costA <= costB) {
-      return [
-        { ...d0, label: 'Left' },
-        { ...d1, label: 'Right' },
-      ];
-    }
-    return [
-      { ...d0, label: 'Right' },
-      { ...d1, label: 'Left' },
-    ];
-  }
-
-  // One hand → two. Keep the known hand even when both raw labels match
-  // and the hands are crossed. Fall back to labels for ambiguous distances.
-  for (const known of [l, r]) {
-    if (!known?.lastUv || nowSec - known.lastSeenTime >= 0.40) continue;
-    const a = uvDist(d0.uv, known.lastUv), b = uvDist(d1.uv, known.lastUv);
-    if (Math.min(a, b) >= 0.16 || Math.abs(a - b) < 0.08) continue;
-    const other = known === l ? 'Right' : 'Left';
-    const label = known === l ? 'Left' : 'Right';
-    return [
-      { ...d0, label: a < b ? label : other },
-      { ...d1, label: a < b ? other : label },
-    ];
-  }
-
-  const raw0 = d0.rawLabel === 'Left' ? 'Left' : 'Right';
-  const raw1 = d1.rawLabel === 'Left' ? 'Left' : 'Right';
-  if (raw0 === raw1) {
-    const x0 = d0.uv ? d0.uv[0] : 0.0;
-    const x1 = d1.uv ? d1.uv[0] : 1.0;
-    if ((x0 <= x1) !== swapHands) {
-      return [
-        { ...d0, label: 'Left' },
-        { ...d1, label: 'Right' },
-      ];
-    }
-    return [
-      { ...d0, label: 'Right' },
-      { ...d1, label: 'Left' },
-    ];
-  }
-
-  return [
-    { ...d0, label: raw0 },
-    { ...d1, label: raw1 },
-  ];
+  const first = aIsLeft ? 'Left' : 'Right', second = aIsLeft ? 'Right' : 'Left';
+  rememberMatch(trackers?.[first], a.uv, pa, nowSec, tentative);
+  rememberMatch(trackers?.[second], b.uv, pb, nowSec, tentative);
+  return [{ ...a, label: first, corrected }, { ...b, label: second, corrected }];
 }
 
 export function evaluateLocomotion(

@@ -50,13 +50,15 @@ function hold(cube, who, time, offset, wrist) {
   cube.velocity.fill(0);
   cube.spin.fill(0);
   cube.near = false;
-  return { cube, offset, wrist, start: cube.quat, samples: [sample(cube, time)] };
+  return { cube, offset, wrist, start: cube.quat, lastTarget: [...cube.center], samples: [sample(cube, time)] };
 }
 
-function move(cubes, { cube, samples }, target, time, quat) {
+function move(cubes, grip, target, time, quat) {
+  const { cube, samples, lastTarget } = grip;
   if (samples.length && time - samples.at(-1).time > 0.15) samples.length = 0;
   // Reacquisition must not push a neighbour with the speed of a teleport.
-  moveHeld(cubes, cube, target, samples.length ? time - samples.at(-1).time : Infinity);
+  moveHeld(cubes, cube, target, samples.length ? time - samples.at(-1).time : Infinity, lastTarget);
+  grip.lastTarget = [...target];
   if (quat) orient(cubes, cube, quat);
   samples.push(sample(cube, time));
   while (samples.length > 2 && (samples.length > 24 || time - samples[0].time > 0.10)) samples.shift();
@@ -121,12 +123,38 @@ export class CubeScene {
       return Math.abs(x - c.center[0]) >= SIZE/2 + extent[0] + 0.005 ||
         Math.abs(z - c.center[2]) >= SIZE/2 + extent[2] + 0.005;
     }));
-    if (!slot) return null;
-    const cube = { id: this.#nextId++, center: [...slot], size: SIZE, quat: IDENTITY, spin: [0, 0, 0],
-      color: colors[this.cubes.length % colors.length], heldBy: null, near: false, velocity: [0, 0, 0] };
+    return slot ? this.#createCube([...slot]) : null;
+  }
+
+  #createCube(center, velocity = [0, 0, 0], spin = [0, 0, 0]) {
+    const cube = { id: this.#nextId++, center, size: SIZE, quat: IDENTITY, spin, velocity,
+      color: colors[this.cubes.length % colors.length], heldBy: null, near: false };
     this.cubes.push(cube);
     this.moving = true;
     return cube;
+  }
+
+  // Starting poses only. Every test runs through the same solver as free play.
+  loadScenario(name = 'free') {
+    this.clear();
+    if (name === 'collision') {
+      // Meet in mid-air, before floor friction can stop the two cubes.
+      for (const side of [-1, 1]) {
+        this.#createCube([side * 0.40, 0.055, -0.52], [-side * 1.65, 1.2, 0]);
+      }
+    } else if (name === 'stack' || name === 'knockdown') {
+      for (let i = 0; i < 3; i++) this.#createCube([0, REST_Y + i * SIZE, -0.52]);
+      if (name === 'knockdown') this.#createCube([-0.44, REST_Y + SIZE, -0.52], [2.45, 0, 0]);
+      else this.moving = false;
+    } else if (name === 'throw') {
+      this.#createCube([-0.25, 0.055, -0.68], [1.05, 1.55, 0.76], [0.2, 2.2, -0.1]);
+    } else if (name === 'spin') {
+      this.#createCube([0, 0.14, -0.52], [0, 1.3, 0], [3.9, 8.5, -3.8]);
+    } else {
+      this.spawn();
+      return 'free';
+    }
+    return name;
   }
 
   clear() {
@@ -154,6 +182,14 @@ export class CubeScene {
       cube.near = false;
     }
     // Keep closed hands disarmed until they open again, even after tracking loss.
+  }
+
+  pause() {
+    this.releaseAll();
+    // A fist can close while the preview ignores incoming gestures. Require
+    // an observed open hand before accepting another pickup after resume.
+    this.#closed.add('Left');
+    this.#closed.add('Right');
   }
 
   beginDrag(cube, time = now()) {
@@ -202,13 +238,23 @@ export class CubeScene {
           // Rotate about the cube's center relative to the wrist at pickup.
           // A grounded cube may sit well below the palm and mustn't orbit it.
           const quat = hand.quat && grip.wrist && multiply(relative(hand.quat, grip.wrist), grip.start);
+          // The visual catch-up after a missed pose isn't a physical impulse.
+          // Keep a held cube attached, without driving neighbours or throwing.
+          if (hand.reacquiring) grip.samples.length = 0;
           move(this.cubes, grip, hand.center.map((v, i) => v + grip.offset[i]), time, quat);
+          if (hand.reacquiring) grip.samples.length = 0;
           continue;
         }
-        drop(grip, time, !!hand);
+        drop(grip, time, !!hand && !hand.reacquiring);
         this.#holds.delete(label);
       }
       if (!hand) continue;
+      if (hand.reacquiring) {
+        // Don't grab a cube on the way to the observed palm or start a swipe.
+        if (hand.closed || hand.closing) this.#closed.add(label);
+        else if (grip) this.#closed.delete(label); // Confirmed release of the old grip.
+        continue;
+      }
       if (hand.closed) {
         if (this.#closed.has(label)) continue;
         this.#closed.add(label);
