@@ -74,6 +74,76 @@
       </footer>
     </dialog>
 
+    <dialog id="replayDialog" aria-labelledby="replayTitle" aria-describedby="replayInfo">
+      <header class="replay-heading">
+        <div>
+          <h2 id="replayTitle" data-i18n="replayTitle">Video check</h2>
+          <p class="hint-text" id="replayInfo" data-i18n="replayInfo">Local preview only. Live tracking is stopped. Video poses stay out of SteamVR.</p>
+        </div>
+        <button type="button" class="btn btn-icon" id="replayClose" data-i18n-title="replayClose" aria-label="Close video">×</button>
+      </header>
+      <div class="replay-views">
+        <section>
+          <h3 data-i18n="replaySource">Original frame</h3>
+          <canvas id="replayCamera" width="640" height="360" data-i18n-title="replaySource" aria-label="Original frame"></canvas>
+        </section>
+        <section>
+          <h3 data-i18n="poseView">VR view</h3>
+          <canvas id="replayPose" width="1280" height="720" data-i18n-title="poseView" aria-label="VR view"></canvas>
+        </section>
+      </div>
+      <div class="replay-options" role="group" aria-label="Video settings" data-i18n-title="clipOptions">
+        <div>
+          <select id="clipMount" aria-label="Camera position" data-i18n-title="clipMount">
+            <option value="desk" data-i18n="clipDesk">Desk</option>
+            <option value="hmd" data-i18n="clipHmd">Headset</option>
+          </select>
+          <select id="clipLens" aria-label="Lens" data-i18n-title="lens">
+            <option value="normal">1×</option>
+            <option value="wide" data-i18n="clipWide">0.5×</option>
+          </select>
+          <select id="clipMode" aria-label="Controller mode" data-i18n-title="mode">
+            <option value="hands">HANDS</option>
+            <option value="wand">WAND</option>
+          </select>
+        </div>
+        <div>
+          <label class="toggle-row" data-i18n-title="clipMirrorHelp">
+            <input id="clipMirrored" type="checkbox" /><span data-i18n="clipMirrored">Mirrored input</span>
+          </label>
+          <label class="toggle-row" data-i18n-title="swap">
+            <input id="clipSwap" type="checkbox" aria-label="Swap hands" data-i18n-title="swap" />
+            <span data-i18n="clipSwap">L ↔ R</span>
+          </label>
+        </div>
+        <div>
+          <label><span data-i18n="left">L</span>
+            <select id="clipRollLeft" aria-label="Left palm roll" data-i18n-title="rollLeft"></select>
+          </label>
+          <label><span data-i18n="right">R</span>
+            <select id="clipRollRight" aria-label="Right palm roll" data-i18n-title="rollRight"></select>
+          </label>
+        </div>
+        <button id="clipReset" type="button" class="btn btn-mini" data-i18n="clipReset" data-i18n-title="clipResetHelp">Restore</button>
+      </div>
+      <div class="replay-controls">
+        <div class="replay-transport">
+          <button type="button" id="replayBack" class="btn btn-secondary" data-i18n-title="stepBack" aria-label="Back 0.1 seconds">−0.1</button>
+          <button type="button" id="replayPlay" class="btn btn-primary" data-i18n="playVideo">Play</button>
+          <button type="button" id="replayForward" class="btn btn-secondary" data-i18n-title="stepForward" aria-label="Forward 0.1 seconds">+0.1</button>
+        </div>
+        <input type="range" id="replaySeek" value="0" min="0" max="1" step="0.01" data-i18n-title="seekVideo" aria-label="Seek video" />
+        <span id="replayClock">0:00.00 / 0:00.00</span>
+        <select id="replaySpeed" aria-label="Playback speed" data-i18n-title="videoSpeed">
+          <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option>
+        </select>
+      </div>
+      <footer class="replay-footer">
+        <span id="replayStatus" class="hint-text" role="status"></span>
+        <button type="button" class="btn btn-accent" id="replayCenter" data-i18n="replayCenter">Center this video</button>
+      </footer>
+    </dialog>
+
     <section id="vmtBanner" class="vmt-banner hidden">
       <div class="banner-text">
         <strong id="bannerTitle" data-i18n="driverRequired">Set up VMT v0.15 for SteamVR</strong>
@@ -91,18 +161,34 @@
 
     <main class="workspace">
       <section class="preview-pane">
+        <div class="view-bar">
+          <div class="view-modes" role="group" aria-label="Preview" data-i18n-title="viewModes">
+            <button type="button" id="viewCamera" aria-pressed="true" data-i18n="camera">Camera</button>
+            <button type="button" id="viewPose" aria-pressed="false" data-i18n="poseView" data-i18n-title="poseHelp">VR view</button>
+          </div>
+          <div class="hand-readouts" data-i18n-title="depthHelp">
+            <span id="leftReadout" class="hand-readout"></span>
+            <span id="rightReadout" class="hand-readout"></span>
+          </div>
+        </div>
         <div class="canvas-stage">
-          <canvas id="previewCanvas" width="1280" height="720"></canvas>
+          <canvas id="previewCanvas" width="1280" height="720" aria-label="Preview" data-i18n-title="viewModes"></canvas>
           <div id="stageOverlay" class="stage-overlay">
             <div id="stageMessage" role="status" class="stage-message" data-i18n="initializing">Starting MediaPipe and cameras…</div>
           </div>
         </div>
 
+        <div class="center-bar">
+          <div class="center-state">
+            <span id="calibrationStatus" role="status" class="calib-info" data-i18n="center">Center</span>
+            <progress id="centerProgress" max="1" value="0" aria-labelledby="calibrationStatus" hidden></progress>
+          </div>
+          <button id="btnAutoCenter" type="button" class="btn btn-accent" aria-pressed="false" data-i18n="autoCenter" data-i18n-title="autoCenterHelp">Calibrate both hands</button>
+        </div>
         <div class="quick-bar">
           <button id="btnToggleRun" aria-pressed="false" class="btn btn-primary" data-i18n="start">▶ Start tracking</button>
-          <button id="btnCalibrate" aria-keyshortcuts="Space" class="btn btn-secondary" data-i18n="calibrate">Center hands</button>
+          <button id="btnCalibrate" aria-keyshortcuts="Space" class="btn btn-secondary" data-i18n="calibrate" data-i18n-title="fastCenter">Center hands</button>
           <button id="btnQuickMode" aria-keyshortcuts="G" class="btn btn-accent" data-i18n-title="keyMode" title="Toggle controller mode">HANDS</button>
-          <span id="calibrationStatus" role="status" class="calib-info" data-i18n="center">Center</span>
         </div>
       </section>
 
@@ -115,7 +201,11 @@
 
         <section class="settings-panel" id="panelTracking" role="tabpanel" aria-labelledby="tabTracking">
           <div class="card camera-card">
-            <h2 data-i18n="camera">Camera</h2>
+            <div class="camera-heading">
+              <h2 data-i18n="camera">Camera</h2>
+              <input type="file" id="videoFile" accept="video/*" hidden />
+              <button type="button" class="btn btn-mini" id="btnOpenVideo" data-i18n="openVideo" data-i18n-title="openVideoHelp" aria-haspopup="dialog" aria-controls="replayDialog" disabled>Check a video</button>
+            </div>
             <div class="camera-row">
               <select id="cameraSelect" aria-describedby="cameraMeta" data-i18n-title="camera" title="Camera" aria-label="Camera" class="select-input"></select>
               <button id="btnRefreshCameras" class="btn btn-icon" data-i18n-title="refreshCameras" title="Refresh camera list" aria-label="Refresh camera list">↻</button>
@@ -127,13 +217,18 @@
                 <input id="chkPreview" type="checkbox" checked />
               </label>
               <label class="toggle-row">
-                <span><span data-i18n="mirror">Mirror video</span> <kbd>M</kbd></span>
+                <span><span data-i18n="mirror">Mirror preview</span> <kbd>M</kbd></span>
                 <input id="chkMirror" type="checkbox" checked />
               </label>
               <label class="toggle-row">
                 <span><span data-i18n="headsetCam">Headset camera</span> <kbd>C</kbd></span>
                 <input id="chkCamOnHmd" type="checkbox" />
               </label>
+            </div>
+            <p class="hint-text" id="mountHint" data-i18n="deskHint">Desk camera facing you. Reach toward the lens to move forward.</p>
+            <div class="camera-actions">
+              <button id="btnDeskSetup" type="button" class="btn btn-secondary" data-i18n="deskSetup" data-i18n-title="deskSetupInfo">Desk defaults</button>
+              <button id="btnResetCenter" type="button" class="btn btn-secondary" data-i18n="resetCenter">Reset center</button>
             </div>
           </div>
 
@@ -165,6 +260,20 @@
               </div>
             </div>
 
+            <div class="camera-actions" id="deskHeadingOptions">
+              <button type="button" class="btn btn-secondary" id="btnAlignDesk" data-i18n="alignDesk" aria-describedby="headingHint" disabled>Set forward from headset</button>
+              <button type="button" class="btn btn-secondary" id="btnResetHeading" data-i18n="resetHeading" disabled>Reset direction</button>
+              <p class="hint-text" role="status" id="headingHint"></p>
+            </div>
+
+            <div class="control-group">
+              <label class="toggle-row">
+                <span data-i18n="sourceMirrored">Camera feed is mirrored</span>
+                <input id="chkSourceMirrored" type="checkbox" aria-describedby="sourceMirrorHint" />
+              </label>
+              <p id="sourceMirrorHint" class="hint-text" data-i18n="sourceMirrorHint">Only for a camera or app that already flips the image. Changing this resets calibration.</p>
+            </div>
+
             <div class="control-group">
               <div class="slider-header">
                 <label for="tiltSlider"><span data-i18n="tilt">Desk camera tilt</span> <kbd>[</kbd><kbd>]</kbd></label>
@@ -174,6 +283,31 @@
                 </div>
               </div>
               <input id="tiltSlider" data-i18n-title="tilt" title="Desk camera tilt" aria-label="Desk camera tilt" type="range" min="-60" max="60" step="5" value="0" />
+            </div>
+            <p class="hint-text" data-i18n="rollHint">HANDS only. Adjust if an upright hand still appears sideways in a game.</p>
+            <div class="control-group">
+              <div class="slider-header">
+                <label id="leftRollLabel" for="rollLeft" data-i18n="rollLeft">Left palm roll</label>
+                <div class="slider-actions roll-presets" role="group" aria-labelledby="leftRollLabel">
+                  <span id="rollValueLeft" class="badge">0°</span>
+                  <button id="minusRollLeft" class="btn btn-mini" type="button">−90°</button>
+                  <button id="zeroRollLeft" data-i18n-title="resetRollLeft" aria-label="Reset left palm roll" class="btn btn-mini" type="button">0°</button>
+                  <button id="plusRollLeft" class="btn btn-mini" type="button">+90°</button>
+                </div>
+              </div>
+              <input id="rollLeft" type="range" min="-180" max="180" step="1" value="0" />
+            </div>
+            <div class="control-group">
+              <div class="slider-header">
+                <label id="rightRollLabel" for="rollRight" data-i18n="rollRight">Right palm roll</label>
+                <div class="slider-actions roll-presets" role="group" aria-labelledby="rightRollLabel">
+                  <span id="rollValueRight" class="badge">0°</span>
+                  <button id="minusRollRight" class="btn btn-mini" type="button">−90°</button>
+                  <button id="zeroRollRight" data-i18n-title="resetRollRight" aria-label="Reset right palm roll" class="btn btn-mini" type="button">0°</button>
+                  <button id="plusRollRight" class="btn btn-mini" type="button">+90°</button>
+                </div>
+              </div>
+              <input id="rollRight" type="range" min="-180" max="180" step="1" value="0" />
             </div>
           </div>
         </section>
@@ -293,6 +427,7 @@
               <li><strong>WAND</strong> · <span data-i18n="wandHelp">Make a fist for Grip. Pinch your thumb and index finger for Trigger, ring finger for A, or middle finger for B when gesture movement is off.</span></li>
               <li><strong>System</strong> · <span data-i18n="systemHelp">Pinch your thumb and little finger for about 0.6 seconds to open the SteamVR menu.</span></li>
               <li class="shortcut"><kbd>SPACE</kbd><span data-i18n="keyCenter">Center hands</span></li>
+              <li class="shortcut"><kbd>V</kbd><span data-i18n="keyView">Switch camera and VR views</span></li>
               <li class="shortcut"><kbd>G</kbd><span data-i18n="keyMode">Toggle controller mode</span></li>
               <li class="shortcut"><kbd>L</kbd><span data-i18n="keyMove">Toggle movement</span></li>
               <li class="shortcut"><kbd>S / W</kbd><span data-i18n="keyLens">Stabilization and lens (when WASD is off)</span></li>

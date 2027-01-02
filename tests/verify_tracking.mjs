@@ -65,6 +65,34 @@ for (const hz of [30, 60]) {
   console.log('TEST_POSITION_OK', { hz, medT90Ms: Math.round(t90 * 1000), rmsMm: compareJitter(hz) });
 }
 
+// Unrelated glitches must not turn the palm. Once a real turn is confirmed,
+// catch up on every frame, even when a quaternion changes sign.
+const yaw = deg => [0, Math.sin(deg * Math.PI / 360), 0, Math.cos(deg * Math.PI / 360)];
+for (const hz of [30, 60, 120]) {
+  const hand = new HandTrackerState('Right', 2, 6);
+  hand.applySmoothPreset('high', 'hands');
+  const filter = hand.quatFilter;
+  const start = filter.filter(yaw(0), 0);
+  assert.deepEqual(filter.filter(yaw(120), 1 / hz), start);
+  assert.deepEqual(filter.filter(yaw(-120), 2 / hz), start);
+  assert.deepEqual(filter.filter(yaw(0), 3 / hz), start);
+  assert.deepEqual(filter.filter(yaw(175), 4 / hz), start);
+  let prev = 0;
+  for (let i = 5; i <= 11; i++) {
+    const q = filter.filter(yaw(175).map(v => i % 2 ? -v : v), i / hz);
+    const angle = 360 * Math.acos(Math.abs(q[3])) / Math.PI;
+    assert.ok(angle > prev && angle <= 175);
+    prev = angle;
+  }
+  const last = filter.qPrev.slice();
+  assert.deepEqual(filter.filter([0, 0, 0, 0], 12 / hz), last);
+  assert.deepEqual(filter.filter([NaN, 0, 0, 1], 13 / hz), last);
+  filter.reset();
+  assert.deepEqual(filter.filter(yaw(0), 1), start);
+  assert.notDeepEqual(filter.filter(yaw(175), 1.2), start, 'Low FPS must not freeze turns');
+}
+console.log('TEST_WRIST_TURN_RECOVERY_OK');
+
 // Обновляем историю так же, как при обработке реальных кадров в renderer.
 for (const score of [0.95, 0.65, undefined]) {
   const trackers = { Left: new HandTrackerState('Left', 1, 5), Right: new HandTrackerState('Right', 2, 6) };
@@ -86,6 +114,31 @@ for (const score of [0.95, 0.65, undefined]) {
     if (i >= (score >= 0.85 ? 97 : 106)) assert.equal(label, 'Right');
   }
 }
+
+// A missed right fist used to drag the right controller onto the left palm.
+for (const swap of [false, true]) {
+  const trackers = { Left: new HandTrackerState('Left', 1, 5), Right: new HandTrackerState('Right', 2, 6) };
+  const left = swap ? 'Right' : 'Left', right = swap ? 'Left' : 'Right';
+  function observe(xs, time) {
+    const detections = xs.map(x => ({ uv: [x, 0.3], rawLabel: right, score: 0.92 }));
+    const matches = assignHandDetections(detections, trackers, time, swap);
+    for (const { label, uv } of matches) Object.assign(trackers[label], { lastUv: uv, lastSeenTime: time });
+    return matches.map(m => m.label);
+  }
+  assert.deepEqual(observe([0.55, 0.17], 1), [right, left]);
+  assert.deepEqual(observe([0.17, 0.19], 1.02), [left]);
+  const duplicates = assignHandDetections([
+    { uv: [0.17, 0.30], rawLabel: left, score: 0.62 },
+    { uv: [0.15, 0.28], rawLabel: right, score: 0.57 },
+  ], trackers, 1.03, swap);
+  assert.deepEqual(duplicates.map(m => m.label), [left]);
+  for (let i = 1; i <= 9; i++) assert.deepEqual(observe([0.18], 1 + i / 30), [left]);
+  assert.deepEqual(observe([0.17, 0.51], 1.34), [left, right]);
+  // Preserve the known hand in a crossed pose even after the other one goes stale.
+  Object.assign(trackers[left], { lastUv: [0.75, 0.3], lastSeenTime: 2 });
+  assert.deepEqual(observe([0.73, 0.29], 2.03), [left, right]);
+}
+console.log('TEST_OCCLUSION_RECOVERY_OK');
 
 // Точка 13 на изображении нужна лишь при расчёте глубины из пар ладони.
 const img = Array.from({ length: 10 }, () => [0.5, 0.5, 0]);

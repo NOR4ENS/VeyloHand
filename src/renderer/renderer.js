@@ -3,27 +3,12 @@ import { createLocalizer, preferredLanguage, setupKey } from './i18n.mjs';
 import { palette, paint, iconUrl } from './palette.mjs';
 import { initColorEditor } from './colorEditor.mjs';
 import { initPanels } from './panels.mjs';
-import { cameraToVr, calibratedCenter } from '../shared/cameraPose.mjs';
-import {
-  LEFT_DEVICE_IDX,
-  RIGHT_DEVICE_IDX,
-  VMT_ENABLE_LEFT_KNUCKLES,
-  VMT_ENABLE_RIGHT_KNUCKLES,
-  HAND_CONNECTIONS,
-  HAND_PALM_OFFSET_LEFT,
-  HAND_PALM_OFFSET_RIGHT,
-  LENS_PRESETS,
-  HandTrackerState,
-  clamp,
-  quatApply,
-  compute3dFingerCurls,
-  computePinchStrength,
-  compute6DofPose,
-  resolveHandLabel,
-  assignHandDetections,
-  evaluateLocomotion,
-  evaluateHandGestures,
-} from '/shared/handMath.mjs';
+import { drawPoseView } from './poseView.mjs';
+import { initReplay } from './replay.mjs';
+import { CenterCapture } from '../shared/calibration.mjs';
+import { calibratedCenter, defaultCenter, trackingSpace, validPalmSpan } from '../shared/cameraPose.mjs';
+import { HAND_CONNECTIONS, LENS_PRESETS, clamp } from '../shared/handMath.mjs';
+import { createTrackers, trackHands, markMissing } from '../shared/trackingFrame.mjs';
 
 const STORAGE_KEY = 'vrHandTrackingSettings.v1';
 
@@ -32,6 +17,7 @@ const DEFAULT_SETTINGS = {
   theme: 'system',
   colors: null,
   previewEnabled: true,
+  previewMode: 'camera',
   cameraDeviceId: '',
   cameraLabel: '',
   controlMode: 'hands',
@@ -40,7 +26,11 @@ const DEFAULT_SETTINGS = {
   lensMode: 'wide',
   spaceMode: 'auto',
   cameraTiltDeg: 0,
+  rollLeft: 0,
+  rollRight: 0,
+  playerCoordinates: true,
   mirrorFrame: true,
+  sourceMirrored: false,
   flipPalm: false,
   swapHands: false,
   cameraOnHmd: false,
@@ -52,12 +42,11 @@ const DEFAULT_SETTINGS = {
   locoSprint: true,
   oscIp: '127.0.0.1',
   oscPort: 39570,
-  centerCamX: 0.0,
-  centerCamY: -0.04,
-  refDistM: LENS_PRESETS.wide.refDist,
+  ...defaultCenter('wide'),
 };
 
 const VALID_ENUMS = {
+  previewMode: new Set(['camera', 'pose']),
   theme: new Set(['system', 'dark', 'light', 'forest', 'gray', 'custom']),
   controlMode: new Set(['hands', 'wand']),
   smoothLevel: new Set(['low', 'med', 'high']),
@@ -81,6 +70,7 @@ function sanitizeSettings(raw, installerLocale) {
   merged.cameraLabel = typeof merged.cameraLabel === 'string' ? merged.cameraLabel : '';
   merged.previewEnabled = merged.previewEnabled !== false;
   merged.mirrorFrame = Boolean(merged.mirrorFrame);
+  merged.sourceMirrored = merged.sourceMirrored === true;
   merged.flipPalm = Boolean(merged.flipPalm);
   merged.swapHands = Boolean(merged.swapHands);
   merged.cameraOnHmd = Boolean(merged.cameraOnHmd);
@@ -93,9 +83,24 @@ function sanitizeSettings(raw, installerLocale) {
   merged.oscIp = typeof merged.oscIp === 'string' && merged.oscIp.trim() ? merged.oscIp.trim() : DEFAULT_SETTINGS.oscIp;
   const p = Number(merged.oscPort);
   merged.oscPort = Number.isInteger(p) && p > 0 && p <= 65535 ? p : DEFAULT_SETTINGS.oscPort;
-  merged.centerCamX = Number.isFinite(Number(merged.centerCamX)) ? Number(merged.centerCamX) : DEFAULT_SETTINGS.centerCamX;
-  merged.centerCamY = Number.isFinite(Number(merged.centerCamY)) ? Number(merged.centerCamY) : DEFAULT_SETTINGS.centerCamY;
-  merged.refDistM = Number.isFinite(Number(merged.refDistM)) ? Number(merged.refDistM) : DEFAULT_SETTINGS.refDistM;
+  for (const key of ['centerCamX', 'centerCamY']) {
+    const n = Number(merged[key]);
+    merged[key] = merged[key] != null && Number.isFinite(n) && Math.abs(n) <= 2 ? n : DEFAULT_SETTINGS[key];
+  }
+  const dist = Number(raw?.refDistM);
+  merged.refDistM = dist >= 0.15 && dist <= 1.85 ? dist : LENS_PRESETS[merged.lensMode].refDist;
+  for (const key of ['spanLeft', 'spanRight']) {
+    if (!validPalmSpan(merged[key])) merged[key] = null;
+  }
+  for (const key of ['rollLeft', 'rollRight']) {
+    const angle = Number(merged[key]);
+    merged[key] = Number.isFinite(angle) ? clamp(Math.round(angle), -180, 180) : 0;
+  }
+  // Legacy centers used the preview X axis. Convert once without discarding calibration.
+  if (!raw?.playerCoordinates && merged.mirrorFrame === merged.cameraOnHmd) {
+    merged.centerCamX = -merged.centerCamX;
+  }
+  merged.playerCoordinates = true;
   return merged;
 }
 
@@ -189,19 +194,35 @@ const els = {
   installProgressWrap: document.getElementById('installProgressWrap'),
   installProgressBar: document.getElementById('installProgressBar'),
   previewCanvas: document.getElementById('previewCanvas'),
+  viewCamera: document.getElementById('viewCamera'),
+  viewPose: document.getElementById('viewPose'),
+  leftReadout: document.getElementById('leftReadout'),
+  rightReadout: document.getElementById('rightReadout'),
   stageOverlay: document.getElementById('stageOverlay'),
   stageMessage: document.getElementById('stageMessage'),
   btnToggleRun: document.getElementById('btnToggleRun'),
+  btnOpenVideo: document.getElementById('btnOpenVideo'),
+  replayDialog: document.getElementById('replayDialog'),
   btnCalibrate: document.getElementById('btnCalibrate'),
+  btnAutoCenter: document.getElementById('btnAutoCenter'),
+  centerProgress: document.getElementById('centerProgress'),
   btnQuickMode: document.getElementById('btnQuickMode'),
   calibrationStatus: document.getElementById('calibrationStatus'),
   cameraSelect: document.getElementById('cameraSelect'),
   btnRefreshCameras: document.getElementById('btnRefreshCameras'),
   cameraMeta: document.getElementById('cameraMeta'),
+  cameraHint: document.getElementById('mountHint'),
+  btnDeskSetup: document.getElementById('btnDeskSetup'),
+  btnResetCenter: document.getElementById('btnResetCenter'),
+  deskHeadingOptions: document.getElementById('deskHeadingOptions'),
+  btnAlignDesk: document.getElementById('btnAlignDesk'),
+  btnResetHeading: document.getElementById('btnResetHeading'),
+  headingHint: document.getElementById('headingHint'),
   tiltSlider: document.getElementById('tiltSlider'),
   tiltValue: document.getElementById('tiltValue'),
   btnZeroTilt: document.getElementById('btnZeroTilt'),
   chkMirror: document.getElementById('chkMirror'),
+  chkSourceMirrored: document.getElementById('chkSourceMirrored'),
   chkFlipPalm: document.getElementById('chkFlipPalm'),
   chkSwapHands: document.getElementById('chkSwapHands'),
   chkCamOnHmd: document.getElementById('chkCamOnHmd'),
@@ -218,16 +239,16 @@ const els = {
   btnResetSettings: document.getElementById('btnResetSettings'),
 };
 
-const trackers = {
-  Left: new HandTrackerState('Left', LEFT_DEVICE_IDX, VMT_ENABLE_LEFT_KNUCKLES),
-  Right: new HandTrackerState('Right', RIGHT_DEVICE_IDX, VMT_ENABLE_RIGHT_KNUCKLES),
-};
+const rollControls = ['Left', 'Right'].map(side => ({
+  side, key: 'roll' + side,
+  slider: document.getElementById('roll' + side),
+  value: document.getElementById('rollValue' + side),
+  reset: document.getElementById('zeroRoll' + side),
+  minus: document.getElementById('minusRoll' + side),
+  plus: document.getElementById('plusRoll' + side),
+}));
 
-for (const hand of Object.values(trackers)) {
-  hand.samples = [];
-  hand.missing = false;
-  hand.nextReset = 0;
-}
+const trackers = createTrackers();
 
 function applyPresetToTrackers(resetFilters = false) {
   for (const hand of Object.values(trackers)) {
@@ -256,12 +277,18 @@ const previewCtx = els.previewCanvas.getContext('2d', { alpha: false });
 
 let lastVideoTime = -1;
 let lastDetectTsMs = 0;
+let lastDetectorMirror = null;
 let lastFramePerfMs = performance.now();
 let fpsEma = 0;
 let currentSeenLabels = new Set();
+let capture = null;
+let lastReadoutMs = -Infinity;
+let centerMessage = '';
 let vmtStatus = { alive: false, version: '', hmdConnected: false, vmtSetup: null };
+let headingBusy = false, headingFailed = false;
+let headingRevision = 0;
 
-let lastSentAttachToHmd = null;
+let lastSentSpace = null;
 let lastActiveLocoSource = 'gesture';
 const globalLocoState = {
   globalReady: false,
@@ -270,18 +297,57 @@ const globalLocoState = {
 };
 const prevGamepadActive = { Left: false, Right: false };
 
-function computeAttachToHmd() {
-  if (settings.spaceMode === 'hmd') return true;
-  if (settings.spaceMode === 'room') return false;
-  return Boolean(vmtStatus.hmdConnected);
+function referenceFrame(space = trackingSpace(settings, vmtStatus.hmdConnected)) {
+  return { attachToHmd: space !== 'room', followHmd: space === 'follow' };
+}
+
+function syncHeadingUi() {
+  const available = Boolean(vmtStatus.ready && vmtStatus.hmdConnected);
+  const aligned = Number.isFinite(vmtStatus.deskHeading);
+  els.deskHeadingOptions.hidden = settings.cameraOnHmd || settings.spaceMode !== 'auto';
+  els.btnAlignDesk.disabled = !available || headingBusy;
+  els.btnAlignDesk.setAttribute('aria-busy', String(headingBusy));
+  els.btnResetHeading.disabled = !aligned || headingBusy;
+  const key = !available ? 'headingOffline' : headingBusy ? 'headingMeasuring' :
+    headingFailed ? 'headingFailed' : aligned ? 'headingDone' : 'headingHint';
+  // The status poll must not repeatedly announce the same message.
+  const values = { angle: vmtStatus.deskHeading };
+  if (els.headingHint.textContent !== t(key, values)) write(els.headingHint, key, values);
+}
+
+async function setDeskHeading(action) {
+  if (action === 'align' && (headingBusy || !referenceFrame().followHmd)) return;
+  const revision = ++headingRevision;
+  headingBusy = true;
+  headingFailed = false;
+  syncHeadingUi();
+  try {
+    const ok = await window.vrApi.setDeskHeading(action);
+    if (revision !== headingRevision) return;
+    headingFailed = !ok;
+    if (ok && isRunning && referenceFrame().followHmd) invalidateTracking();
+    await refreshVmtStatus();
+  } catch {
+    if (revision === headingRevision) headingFailed = true;
+  } finally {
+    if (revision === headingRevision) {
+      headingBusy = false;
+      syncHeadingUi();
+    }
+  }
+}
+
+function clearDeskHeading() {
+  headingFailed = false;
+  if (headingBusy || Number.isFinite(vmtStatus.deskHeading)) setDeskHeading('reset');
 }
 
 function syncTrackingStatusToMain(force = false) {
-  const attachToHmd = computeAttachToHmd();
-  if (!force && attachToHmd === lastSentAttachToHmd) return;
-  if (lastSentAttachToHmd !== null && lastSentAttachToHmd !== attachToHmd) resetAllTrackedPose();
-  lastSentAttachToHmd = attachToHmd;
-  window.vrApi.setTrackingActive({ active: isRunning, attachToHmd });
+  const space = trackingSpace(settings, vmtStatus.hmdConnected);
+  if (!force && space === lastSentSpace) return;
+  if (lastSentSpace !== null && lastSentSpace !== space) invalidateTracking();
+  lastSentSpace = space;
+  window.vrApi.setTrackingActive({ active: isRunning, ...referenceFrame(space) });
 }
 
 function readGamepadJoystick() {
@@ -430,10 +496,23 @@ function syncUiFromSettings() {
     els.locoKeyboardOptions.classList.toggle('hidden', settings.locoSource !== 'keyboard');
   }
 
+  write(els.cameraHint, settings.swapHands ? 'swappedHint' : settings.cameraOnHmd ? 'mountedHint' : 'deskHint');
+  syncHeadingUi();
+  for (const { key, slider, value, reset, minus, plus } of rollControls) {
+    slider.value = String(settings[key]);
+    value.textContent = (settings[key] > 0 ? '+' : '') + settings[key] + '°';
+    slider.disabled = settings.controlMode !== 'hands';
+    for (const [button, degrees] of [[minus, -90], [reset, 0], [plus, 90]]) {
+      button.disabled = slider.disabled;
+      button.setAttribute('aria-pressed', String(settings[key] === degrees));
+    }
+  }
+  els.tiltSlider.disabled = els.btnZeroTilt.disabled = settings.cameraOnHmd;
   els.tiltSlider.value = String(settings.cameraTiltDeg);
   els.tiltValue.textContent = `${settings.cameraTiltDeg > 0 ? '+' : ''}${settings.cameraTiltDeg}°`;
   els.chkPreview.checked = settings.previewEnabled;
   els.chkMirror.checked = Boolean(settings.mirrorFrame);
+  els.chkSourceMirrored.checked = settings.sourceMirrored;
   els.chkFlipPalm.checked = Boolean(settings.flipPalm);
   if (els.chkSwapHands) els.chkSwapHands.checked = Boolean(settings.swapHands);
   els.chkCamOnHmd.checked = Boolean(settings.cameraOnHmd);
@@ -446,15 +525,67 @@ function syncUiFromSettings() {
   write(els.btnQuickMode, 'quickMode', { mode: settings.controlMode.toUpperCase() });
   write(els.btnToggleRun, isRunning ? 'stop' : 'start');
   els.btnToggleRun.setAttribute('aria-pressed', String(isRunning));
-  const signed = n => (n >= 0 ? '+' : '') + n.toFixed(2);
-  write(els.calibrationStatus, 'centerValues', {
-    x: signed(settings.centerCamX), y: signed(settings.centerCamY), d: settings.refDistM.toFixed(2),
-  });
+  els.viewCamera.setAttribute('aria-pressed', String(settings.previewEnabled && settings.previewMode === 'camera'));
+  els.viewPose.setAttribute('aria-pressed', String(settings.previewEnabled && settings.previewMode === 'pose'));
+  els.chkMirror.disabled = settings.previewMode !== 'camera' || !settings.previewEnabled;
+  syncCenterUi();
+  updateReadouts();
   updateLocoLiveUi();
+}
+
+function syncCenterUi() {
+  els.btnCalibrate.disabled = !isRunning || Boolean(capture);
+  els.btnAutoCenter.disabled = !isRunning;
+  els.btnAutoCenter.setAttribute('aria-pressed', String(Boolean(capture)));
+  write(els.btnAutoCenter, capture ? 'cancelCenter' : 'autoCenter');
+  els.centerProgress.hidden = !capture;
+  const signed = n => (n >= 0 ? '+' : '') + n.toFixed(2);
+  const values = {
+    x: signed(settings.centerCamX), y: signed(settings.centerCamY), d: settings.refDistM.toFixed(2),
+  };
+  els.calibrationStatus.title = t('centerValues', values);
+  write(els.calibrationStatus, centerMessage || 'centerValues', values);
+}
+
+function updateReadouts() {
+  for (const [side, el] of [['Left', els.leftReadout], ['Right', els.rightReadout]]) {
+    const visible = currentSeenLabels.has(side);
+    const depth = visible ? t('depthCm', { n: trackers[side].reachCm }) : '—';
+    el.classList.toggle('is-visible', visible);
+    write(el, side === 'Left' ? 'leftDepth' : 'rightDepth', { depth });
+  }
+}
+
+function setCapture(next, message = '') {
+  capture = next;
+  centerMessage = message;
+  els.centerProgress.value = 0;
+  syncCenterUi();
+}
+
+function advanceCapture(time) {
+  const fresh = name => currentSeenLabels.has(name) ? trackers[name].samples.at(-1) : null;
+  const state = capture.update(time, fresh('Left'), fresh('Right'));
+  if (state.done) {
+    if (state.center) {
+      settings.spanLeft = state.spanLeft;
+      settings.spanRight = state.spanRight;
+      commitCenter(state.center);
+    }
+    setCapture(null, state.key);
+    return;
+  }
+  if (centerMessage !== state.key) {
+    centerMessage = state.key;
+    write(els.calibrationStatus, state.key);
+  }
+  els.centerProgress.value = state.progress;
 }
 
 function resetAllTrackedPose() {
   currentSeenLabels.clear();
+  if (capture || centerMessage) setCapture(null);
+  updateReadouts();
   for (const hand of Object.values(trackers)) {
     hand.samples.length = 0;
     hand.resetPose();
@@ -463,8 +594,52 @@ function resetAllTrackedPose() {
   }
 }
 
+// Never replay a held pose (including a keyboard joystick keepalive) in a new frame.
+function invalidateTracking() {
+  for (const hand of Object.values(trackers)) {
+    if (hand.activeInVr) {
+      window.vrApi.disableHand({ devIdx: hand.deviceIdx, pos: hand.lastPos, quat: hand.lastQuat, keepKeyboard: true });
+    } else if (prevGamepadActive[hand.label]) {
+      window.vrApi.sendJoystick({ devIdx: hand.deviceIdx, x: 0, y: 0, touch: false, click: false });
+    }
+  }
+  clearHands();
+}
+
+function resetCenter() {
+  Object.assign(settings, defaultCenter(settings.lensMode));
+  invalidateTracking();
+}
+
+function setCamera(deviceId, label) {
+  if (settings.cameraDeviceId && settings.cameraDeviceId !== deviceId) {
+    clearDeskHeading();
+    settings.sourceMirrored = false;
+    resetCenter();
+  }
+  settings.cameraDeviceId = deviceId;
+  settings.cameraLabel = label;
+}
+
+function setMount(mounted, deskSetup = false) {
+  clearDeskHeading();
+  settings.cameraOnHmd = mounted;
+  settings.mirrorFrame = !mounted;
+  if (deskSetup) {
+    Object.assign(settings, { controlMode: 'hands', spaceMode: 'auto', flipPalm: false, sourceMirrored: false,
+      swapHands: false, cameraTiltDeg: 0, rollLeft: 0, rollRight: 0 });
+    applyPresetToTrackers(true);
+  }
+  resetCenter();
+  syncTrackingStatusToMain();
+  saveSettings();
+  syncUiFromSettings();
+}
+
 async function initHandLandmarker() {
+  if (detector?.closed) detector = null;
   if (detector) return;
+  write(els.pillDelegate, 'loadingAI');
   async function warmUp(candidate) {
     const canvas = new OffscreenCanvas(640, 360);
     canvas.getContext('2d').fillRect(0, 0, 640, 360);
@@ -487,23 +662,56 @@ async function initHandLandmarker() {
     }
   }
   detector ??= await warmUp(await openDetector());
+  updateDetectorBadge();
+}
+
+function updateDetectorBadge() {
+  if (!detector) {
+    write(els.pillDelegate, 'aiIdle');
+    els.pillDelegate.className = 'pill pill-muted';
+    return;
+  }
   aiDelegate = detector.delegate + (useWorker ? ' · Worker' : '');
   write(els.pillDelegate, useWorker ? 'aiWorker' : 'aiBackend', { delegate: detector.delegate });
   els.pillDelegate.className = detector.delegate === 'GPU' ? 'pill pill-good' : 'pill pill-warn';
 }
 
-async function enumerateVideoCameras(requestPermIfHidden = true) {
+// getUserMedia may resolve after the permission dialog or device has timed out.
+// Always close that late stream, including the temporary label discovery stream.
+async function openCamera(video, id) {
+  let timeout, expired = false;
+  const deadline = new Promise((_, reject) => {
+    timeout = setTimeout(() => {
+      expired = true;
+      reject(new Error('camTimeout'));
+    }, 10000);
+  });
+  try {
+    const opening = navigator.mediaDevices.getUserMedia({ video, audio: false }).then(stream => {
+      if (!expired && sessionId === id) return stream;
+      for (const track of stream.getTracks()) track.stop();
+      throw new Error('camDisconnected');
+    });
+    return await Promise.race([opening, deadline]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+let listRevision = 0;
+async function enumerateVideoCameras(requestPermIfHidden = false) {
+  const revision = ++listRevision;
   if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
     return [];
   }
   let list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
   if (requestPermIfHidden && list.length > 0 && list.every((d) => !d.label)) {
-    try {
-      const tempStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      for (const tr of tempStream.getTracks()) tr.stop();
-      list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-    } catch {}
+    const tempStream = await openCamera(settings.cameraDeviceId
+      ? { deviceId: { exact: settings.cameraDeviceId } } : true, sessionId);
+    for (const tr of tempStream.getTracks()) tr.stop();
+    list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
   }
+  if (revision !== listRevision) return list;
 
   const prevId = settings.cameraDeviceId;
   const prevLabel = settings.cameraLabel;
@@ -526,9 +734,21 @@ async function enumerateVideoCameras(requestPermIfHidden = true) {
     return list;
   }
 
+  const sameName = list.filter(d => d.label && d.label === prevLabel);
   const chosen = list.find(d => prevId && d.deviceId === prevId) ||
-    list.find(d => d.label && d.label === prevLabel) || list[0];
-  els.cameraSelect.value = chosen.deviceId;
+    (sameName.length === 1 && sameName[0]);
+  if (!chosen && (prevId || prevLabel) && list.some(d => d.label)) {
+    // Never silently switch a missing virtual camera to a different physical one.
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.disabled = true;
+    write(opt, 'camSelectOther');
+    els.cameraSelect.appendChild(opt);
+    els.cameraSelect.value = '';
+    write(els.cameraMeta, 'camMissing');
+    return list;
+  }
+  els.cameraSelect.value = (chosen || list[0]).deviceId;
   write(els.cameraMeta, 'camCount', { count: list.length });
   return list;
 }
@@ -542,48 +762,54 @@ function stopMediaStream() {
   }
   if (videoEl) {
     videoEl.srcObject = null;
+    videoEl = null;
   }
 }
 
 function setCameraBusy(busy) {
   cameraBusy = busy;
+  els.btnOpenVideo.disabled = busy;
   els.btnToggleRun.disabled = busy;
   els.cameraSelect.disabled = busy;
   els.btnRefreshCameras.disabled = busy;
 }
 
 function refreshPreview() {
+  previewCtx.clearRect(0, 0, els.previewCanvas.width, els.previewCanvas.height);
   els.previewCanvas.classList.toggle('hidden', !settings.previewEnabled);
   lastPreviewMs = -Infinity;
   if (isRunning) setOverlay(settings.previewEnabled ? '' : 'previewOff');
 }
 
+function setPreviewMode(mode) {
+  settings.previewMode = mode;
+  settings.previewEnabled = true;
+  refreshPreview();
+  syncUiFromSettings();
+  saveSettings();
+}
+
 async function startTracking(requestedId = null) {
-  if (cameraBusy || isRunning) return;
+  if (cameraBusy || isRunning || els.replayDialog.open) return;
   setCameraBusy(true);
   const id = ++sessionId;
   let timeout;
   try {
-    await initHandLandmarker();
     setOverlay('camStarting');
     if (requestedId === null) {
       const cameras = await enumerateVideoCameras(Boolean(settings.cameraLabel));
       if (!cameras.length) throw new Error('camConnect');
+      if (els.cameraSelect.selectedOptions[0]?.disabled) throw new Error('camMissing');
     }
     const deviceId = requestedId ?? els.cameraSelect.value;
+    // No camera is required for local video checks. Do not initialize a live
+    // detector just to tear it down when the user opens a recording.
+    setOverlay('aiLoading');
+    await initHandLandmarker();
+    setOverlay('camStarting');
     const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
     if (deviceId) video.deviceId = { exact: deviceId };
-    const deadline = new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(new Error('camTimeout')), 10000);
-    });
-    const opening = navigator.mediaDevices.getUserMedia({ video, audio: false }).then(stream => {
-      if (id !== sessionId) {
-        stream.getTracks().forEach(track => track.stop());
-        throw new Error('camDisconnected');
-      }
-      return stream;
-    });
-    mediaStream = await Promise.race([opening, deadline]);
+    mediaStream = await openCamera(video, id);
     videoEl = document.createElement('video');
     videoEl.muted = true;
     videoEl.playsInline = true;
@@ -592,15 +818,18 @@ async function startTracking(requestedId = null) {
     track.onended = () => {
       if (id === sessionId) stopTracking('camDisconnected');
     };
-    await Promise.race([videoEl.play(), deadline]);
+    const playbackDeadline = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('camTimeout')), 10000);
+    });
+    await Promise.race([videoEl.play(), playbackDeadline]);
     if (id !== sessionId) return;
     if (track.readyState === 'ended') throw new Error('camDisconnected');
-    settings.cameraDeviceId = track.getSettings().deviceId || deviceId;
-    settings.cameraLabel = track.label || els.cameraSelect.selectedOptions[0]?.dataset.label || '';
+    setCamera(track.getSettings().deviceId || deviceId, track.label || els.cameraSelect.selectedOptions[0]?.dataset.label || '');
     els.cameraSelect.value = settings.cameraDeviceId;
     saveSettings();
     if (!els.cameraSelect.selectedOptions[0]?.dataset.label) enumerateVideoCameras(false).catch(console.warn);
     lastVideoTime = -1;
+    lastDetectorMirror = null;
     lastFramePerfMs = lastResultMs = performance.now();
     lastPreviewMs = -Infinity;
     detectMs = fpsEma = 0;
@@ -611,7 +840,7 @@ async function startTracking(requestedId = null) {
     scheduleNextFrame();
   } catch (err) {
     if (id === sessionId) {
-      els.cameraSelect.value = settings.cameraDeviceId;
+      if (err.message !== 'camMissing' && err.message !== 'camConnect') els.cameraSelect.value = settings.cameraDeviceId;
       stopTracking('startupError', { error: err });
     }
   } finally {
@@ -639,9 +868,14 @@ function clearHands() {
 function stopTracking(key = 'stopped', values) {
   ++sessionId;
   isRunning = false;
-  window.vrApi.setTrackingActive({ active: false, attachToHmd: computeAttachToHmd() });
-  lastSentAttachToHmd = null;
+  window.vrApi.setTrackingActive({ active: false, ...referenceFrame() });
+  lastSentSpace = null;
   cancelFrame();
+  if (frameBusy && detector) {
+    detector.close();
+    detector = null;
+  }
+  if (!detector) updateDetectorBadge();
   stopMediaStream();
   clearHands();
   previewCtx.clearRect(0, 0, els.previewCanvas.width, els.previewCanvas.height);
@@ -657,8 +891,8 @@ async function switchCameraTo(deviceId) {
     await startTracking(deviceId);
   } else {
     els.cameraSelect.value = deviceId;
-    settings.cameraDeviceId = deviceId;
-    settings.cameraLabel = els.cameraSelect.selectedOptions[0]?.dataset.label || '';
+    setCamera(deviceId, els.cameraSelect.selectedOptions[0]?.dataset.label || '');
+    syncUiFromSettings();
     saveSettings();
   }
 }
@@ -712,7 +946,10 @@ function drawStickHud(ctx, effLoco, h) {
   ctx.restore();
 }
 
-function drawHandOverlay(ctx, imgPts, hand, smoothPos, curls, palmConfident, w, h) {
+function drawHandOverlay(ctx, imgPts, hand, smoothPos, curls, palmConfident, w, h, view = settings) {
+  // Landmarks and joystick anchors are in player space. Only the display is mirrored.
+  const reflected = view.mirrorFrame === view.cameraOnHmd;
+  if (reflected) imgPts = imgPts.map(([x, y]) => [1 - x, y]);
   const color = hand.label === 'Right' ? currentColors.rightHand : currentColors.leftHand;
 
   ctx.lineWidth = 2;
@@ -732,10 +969,10 @@ function drawHandOverlay(ctx, imgPts, hand, smoothPos, curls, palmConfident, w, 
   }
 
   if (hand.locoActive && hand.locoAnchorUv) {
-    const ax = hand.locoAnchorUv[0] * w;
+    const ax = (reflected ? 1 - hand.locoAnchorUv[0] : hand.locoAnchorUv[0]) * w;
     const ay = hand.locoAnchorUv[1] * h;
     const r = 38;
-    const kx = ax + hand.joyX * r;
+    const kx = ax + (reflected ? -1 : 1) * hand.joyX * r;
     const ky = ay - hand.joyY * r;
 
     ctx.save();
@@ -783,18 +1020,17 @@ function drawHandOverlay(ctx, imgPts, hand, smoothPos, curls, palmConfident, w, 
   if (hand.btnBPressed) tags.push('B');
   if (hand.btnSysPressed) tags.push('SYS');
 
-  const lblX = Math.max(8, Math.round(imgPts[0][0] * w) - 60);
-  const lblY = Math.max(24, Math.round(imgPts[0][1] * h) - 14);
-  const posText = `${tags.join(':')} (${smoothPos[0].toFixed(2)},${smoothPos[1].toFixed(2)},${smoothPos[2].toFixed(2)})`;
-
-  ctx.font = 'bold 14px Segoe UI, sans-serif';
-  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  const posText = tags.join(' · ') + '   ' + t('depthCm', { n: Math.round(-100 * smoothPos[2]) });
+  ctx.font = '600 16px Segoe UI, sans-serif';
+  ctx.fillStyle = 'rgba(4,12,24,0.84)';
   const tw = ctx.measureText(posText).width;
-  ctx.fillRect(lblX - 4, lblY - 14, tw + 8, 18);
+  const lblX = clamp(Math.round(imgPts[0][0] * w) - tw / 2, 10, Math.max(10, w - tw - 10));
+  const lblY = clamp(Math.round(imgPts[0][1] * h) + 30, 24, Math.max(24, h - 39));
+  ctx.fillRect(lblX - 6, lblY - 17, tw + 12, 24);
   ctx.fillStyle = color;
   ctx.fillText(posText, lblX, lblY);
 
-  const barY0 = Math.min(h - 28, lblY + 8);
+  const barY0 = Math.min(h - 28, lblY + 11);
   curls.forEach((curlV, fi) => {
     const bx = lblX + fi * 10;
     ctx.fillStyle = '#374151';
@@ -821,8 +1057,6 @@ async function processVideoFrame() {
     if (id !== sessionId) return;
     stopTracking('detectError', { error });
     console.error(error);
-    detector?.close();
-    detector = null;
     useWorker = false;
   } finally {
     frameBusy = false;
@@ -832,12 +1066,14 @@ async function processVideoFrame() {
 async function detectFrame(id) {
   const nowMs = performance.now();
   const mirror = settings.mirrorFrame;
+  const correctSource = settings.sourceMirrored;
+  const poseView = settings.previewMode === 'pose';
   const draw = settings.previewEnabled && !document.hidden && nowMs - lastPreviewMs >= 1000 / 30;
   const srcW = videoEl.videoWidth || 640;
   const srcH = videoEl.videoHeight || 480;
   const pScale = srcW > 1280 ? 1280 / srcW : 1.0;
-  const pW = Math.max(1, Math.round(srcW * pScale));
-  const pH = Math.max(1, Math.round(srcH * pScale));
+  const pW = poseView ? 1280 : Math.max(1, Math.round(srcW * pScale));
+  const pH = poseView ? 720 : Math.max(1, Math.round(srcH * pScale));
 
   const dScale = srcW > 640 ? 640 / srcW : 1.0;
   const dW = Math.max(1, Math.round(srcW * dScale));
@@ -852,22 +1088,27 @@ async function detectFrame(id) {
     els.previewCanvas.height = pH;
   }
 
-  detectCtx.save();
-  if (settings.mirrorFrame) {
+  // Feed the same pixels to MediaPipe regardless of preview preferences.
+  if (correctSource) {
+    detectCtx.save();
     detectCtx.translate(dW, 0);
     detectCtx.scale(-1, 1);
   }
   detectCtx.drawImage(videoEl, 0, 0, dW, dH);
-  detectCtx.restore();
+  if (correctSource) detectCtx.restore();
 
-  const detectTs = Math.max(lastDetectTsMs + 0.1, nowMs);
+  const detectTs = Math.max(lastDetectTsMs + 2, nowMs);
   lastDetectTsMs = detectTs;
   const started = performance.now();
-  const pending = detector.detect(detectCanvas, detectTs);
-  if (draw) {
-    lastPreviewMs = Math.max(lastPreviewMs + 1000 / 30, nowMs - 2);
+  // Compare actual detector inputs. Desk setup and restoring defaults can
+  // also change the source reflection without firing the checkbox handler.
+  const discontinuity = lastDetectorMirror !== correctSource || nowMs - lastResultMs >= 350;
+  const pending = detector.detect(detectCanvas, detectTs, discontinuity);
+  lastDetectorMirror = correctSource;
+  if (draw) lastPreviewMs = Math.max(lastPreviewMs + 1000 / 30, nowMs - 2);
+  if (draw && !poseView) {
     previewCtx.save();
-    if (mirror) {
+    if (mirror !== correctSource) {
       previewCtx.translate(pW, 0);
       previewCtx.scale(-1, 1);
     }
@@ -876,8 +1117,10 @@ async function detectFrame(id) {
   }
   const result = await pending;
   const done = performance.now();
+  if (!isRunning || sessionId !== id || correctSource !== settings.sourceMirrored) return;
+  if (detector.delegate && !aiDelegate.startsWith(detector.delegate)) updateDetectorBadge();
   if (!Array.isArray(result?.landmarks)) throw new Error('noResult');
-  if (!isRunning || sessionId !== id || mirror !== settings.mirrorFrame || done - started > 500) return;
+  if (done - started > 500) return;
   if (done - lastResultMs >= 1500) clearHands();
   else if (done - lastResultMs >= 350) resetAllTrackedPose();
   lastResultMs = done;
@@ -887,16 +1130,12 @@ async function detectFrame(id) {
   fpsEma = fpsEma ? 1000 / (0.9 * 1000 / fpsEma + 0.1 * dtMs) : 1000 / dtMs;
   detectMs = detectMs ? 0.9 * detectMs + 0.1 * (done - started) : done - started;
   const nowSec = nowMs / 1000;
-  const showPreview = draw && settings.previewEnabled;
-  const landmarksList = result?.landmarks || [];
-  const worldList = result?.worldLandmarks || [];
-  const handednessList = result?.handedness || result?.handednesses || [];
-
-  const lensCfg = LENS_PRESETS[settings.lensMode] || LENS_PRESETS.wide;
-  const focalX = lensCfg.focalX;
+  // A display preference must never discard an otherwise valid tracking frame.
+  const showPreview = draw && settings.previewEnabled && poseView === (settings.previewMode === 'pose')
+    && (poseView || mirror === settings.mirrorFrame);
   const aspectHOverW = dH / Math.max(dW, 1);
 
-  const attachToHmd = computeAttachToHmd();
+  const { attachToHmd, followHmd } = referenceFrame();
   syncTrackingStatusToMain(false);
 
   const effLoco = getEffectiveLocoState();
@@ -906,116 +1145,11 @@ async function detectFrame(id) {
     updateLocoLiveUi(effLoco);
   }
 
-  const rawDetections = [];
-  for (let i = 0; i < landmarksList.length && i < worldList.length && i < handednessList.length; i++) {
-    const rawCat = handednessList[i]?.[0]?.categoryName || 'Right';
-    const rawLabel = resolveHandLabel(rawCat, settings.mirrorFrame, settings.swapHands);
-    const lm = landmarksList[i];
-    const valid = points => points?.length === 21 && points.every(p =>
-      Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z ?? 0));
-    if (!valid(lm) || !valid(worldList[i])) continue;
-    const uv = [
-      0.25 * (lm[0].x + lm[5].x + lm[9].x + lm[17].x),
-      0.25 * (lm[0].y + lm[5].y + lm[9].y + lm[17].y),
-    ];
-    rawDetections.push({ index: i, rawLabel, uv, score: handednessList[i]?.[0]?.score });
-  }
-
-  const assigned = assignHandDetections(rawDetections, trackers, nowSec);
+  const hands = trackHands(result, trackers, settings, nowSec, aspectHOverW, attachToHmd);
   const seenLabels = new Set();
-
-  for (const { index: i, label, uv: curUv } of assigned) {
-    if (seenLabels.has(label) || !trackers[label]) continue;
+  for (const { hand, imgPts, smoothPos, gestures, loco } of hands) {
+    const { label, lastPos: posePos, lastQuat: smoothQuat, lastCurls: curls } = hand;
     seenLabels.add(label);
-
-    const imgPts = landmarksList[i].map((p) => [p.x, p.y, p.z || 0]);
-    const worldPts = worldList[i].map((p) => [p.x, p.y, p.z || 0]);
-
-    const hand = trackers[label];
-    if (hand.missing && nowSec - hand.lastSeenTime >= 0.35) hand.resetPose();
-    hand.missing = false;
-    hand.nextReset = 0;
-    hand.lastSeenTime = nowSec;
-    hand.lastUv = curUv;
-
-    const pose = compute6DofPose(
-      imgPts,
-      worldPts,
-      label,
-      aspectHOverW,
-      settings.cameraOnHmd,
-      settings.controlMode,
-      settings.cameraOnHmd ? 0.0 : settings.cameraTiltDeg,
-      focalX,
-      settings.flipPalm
-    );
-    if (![pose.camX, pose.camY, pose.distM, ...pose.quat].every(Number.isFinite)) {
-      seenLabels.delete(label);
-      continue;
-    }
-    hand.samples.push({ time: nowSec, camX: pose.camX, camY: pose.camY, distM: pose.distM });
-    if (hand.samples.length > 15) hand.samples.shift();
-    const smoothPos = hand.filterPosition(cameraToVr(pose, settings, lensCfg, attachToHmd), nowSec);
-    const smoothQuat = hand.quatFilter.filter(pose.quat, nowSec);
-
-    let posePos = smoothPos;
-    if (settings.controlMode === 'hands') {
-      const palmOff = label === 'Right' ? HAND_PALM_OFFSET_RIGHT : HAND_PALM_OFFSET_LEFT;
-      const rotatedOff = quatApply(smoothQuat, palmOff);
-      posePos = [
-        smoothPos[0] - rotatedOff[0],
-        smoothPos[1] - rotatedOff[1],
-        smoothPos[2] - rotatedOff[2],
-      ];
-    }
-
-    const rawCurls = compute3dFingerCurls(worldPts);
-    const curls = hand.curlFilter.filter(rawCurls, nowSec).map((v) => clamp(v, 0.0, 1.0));
-
-    const rawPinches = [
-      computePinchStrength(imgPts, worldPts, 8, aspectHOverW),
-      computePinchStrength(imgPts, worldPts, 12, aspectHOverW),
-      computePinchStrength(imgPts, worldPts, 16, aspectHOverW),
-      computePinchStrength(imgPts, worldPts, 20, aspectHOverW),
-    ];
-    const [pIdx, pMid, pRing, pPinky] = hand.pinchFilter.filter(rawPinches, nowSec);
-
-    const loco = evaluateLocomotion(
-      hand,
-      smoothPos,
-      curUv,
-      curls,
-      pIdx,
-      pMid,
-      pRing,
-      {
-        enabled: settings.locoSource === 'gesture',
-        axis: settings.locoAxis,
-        sensitivity: settings.locoSensitivity,
-        autoSprint: settings.locoAutoSprint,
-      }
-    );
-
-    const gestures = evaluateHandGestures(
-      hand,
-      curls,
-      pIdx,
-      pMid,
-      pRing,
-      pPinky,
-      pose.palmFacing,
-      settings.controlMode,
-      nowSec,
-      {
-        enabled: Boolean(settings.gesturesEnabled),
-        locoUsingMiddle: settings.locoSource === 'gesture',
-        locoActive: loco.active,
-      }
-    );
-
-    hand.lastPos = posePos;
-    hand.lastQuat = smoothQuat;
-    hand.lastCurls = curls;
     hand.activeInVr = true;
 
     const sideEff = label === 'Left' ? effLoco.left : effLoco.right;
@@ -1031,7 +1165,7 @@ async function detectFrame(id) {
       enableCode: hand.vmtEnableCode,
       pos: posePos,
       quat: smoothQuat,
-      attachToHmd,
+      attachToHmd, followHmd,
       curls,
       triggerVal: gestures.triggerVal,
       triggerClick: hand.triggerClicked,
@@ -1039,16 +1173,24 @@ async function detectFrame(id) {
       btnA: hand.btnAPressed,
       btnB: hand.btnBPressed,
       btnSys: hand.btnSysPressed,
+      joySource: loco.active ? 'gesture' : sideEff.source,
       joyX: outJoyX,
       joyY: outJoyY,
       joyTouch: outJoyTouch,
       joyClick: outJoyClick,
     });
 
-    if (showPreview) drawHandOverlay(previewCtx, imgPts, hand, smoothPos, curls, gestures.palmConfident, pW, pH);
+    if (showPreview && !poseView) drawHandOverlay(previewCtx, imgPts, hand, smoothPos, curls, gestures.palmConfident, pW, pH);
   }
 
+  const visibilityChanged = seenLabels.size !== currentSeenLabels.size ||
+    [...seenLabels].some(label => !currentSeenLabels.has(label));
   currentSeenLabels = seenLabels;
+  if (seenLabels.size && centerMessage === 'noHands') setCapture(null);
+  if (visibilityChanged || (!document.hidden && nowMs - lastReadoutMs >= 100)) {
+    updateReadouts();
+    lastReadoutMs = nowMs;
+  }
 
   // Руки, вышедшие из кадра
   for (const [label, hand] of Object.entries(trackers)) {
@@ -1057,24 +1199,17 @@ async function detectFrame(id) {
     const pad = sideEff.source === 'PAD';
     const missingSec = nowSec - hand.lastSeenTime;
     if (hand.activeInVr && !hand.missing) {
-      // Release buttons and their debounce state together, retaining the last visible fingers briefly.
-      const curls = hand.lastCurls;
-      hand.resetInputs();
-      hand.lastCurls = curls;
-      hand.pinchFilter.reset();
-      hand.curlFilter.reset();
-      hand.samples.length = 0;
-      hand.missing = true;
+      markMissing(hand);
     }
     // A long gap can skip the short hold entirely. Release hand buttons even if a stick is held.
     if (hand.activeInVr && (missingSec < 0.35 || (sideEff.active && nowSec >= hand.nextReset))) {
       if (missingSec >= 0.35) hand.nextReset = nowSec + 0.20;
       window.vrApi.sendHandFrame({
         devIdx: hand.deviceIdx, enableCode: hand.vmtEnableCode,
-        pos: hand.lastPos, quat: hand.lastQuat, attachToHmd,
+        pos: hand.lastPos, quat: hand.lastQuat, attachToHmd, followHmd,
         curls: missingSec < 0.35 ? hand.lastCurls : [0, 0, 0, 0, 0],
         triggerVal: 0, triggerClick: false, gripVal: 0, btnA: false, btnB: false, btnSys: false,
-        joyX: sideEff.x, joyY: sideEff.y, joyTouch: sideEff.active, joyClick: sideEff.click,
+        joySource: sideEff.source, joyX: sideEff.x, joyY: sideEff.y, joyTouch: sideEff.active, joyClick: sideEff.click,
       });
     } else if (hand.activeInVr && missingSec >= 1.5 && !sideEff.active) {
       hand.resetPose();
@@ -1092,23 +1227,31 @@ async function detectFrame(id) {
     }
     prevGamepadActive[label] = pad;
   }
+  if (showPreview && poseView) {
+    drawPoseView(previewCtx, [...seenLabels].map(label => trackers[label]), settings.controlMode, attachToHmd, currentColors, t);
+  }
   if (showPreview) drawStickHud(previewCtx, effLoco, pH);
+  if (capture && nowSec >= capture.start) advanceCapture(nowSec);
 }
 
 function calibrateCenter() {
+  if (!isRunning || capture) return;
   const now = performance.now() / 1000;
-  const visible = [...currentSeenLabels].map(label => calibratedCenter(trackers[label], now)).filter(Boolean);
+  const visible = [...currentSeenLabels]
+    .map(label => calibratedCenter(trackers[label], now, settings['span' + label])).filter(Boolean);
   if (!visible.length) {
-    write(els.calibrationStatus, 'noHands');
+    setCapture(null, 'noHands');
     return;
   }
   const mean = i => visible.reduce((sum, p) => sum + p[i], 0) / visible.length;
-  settings.centerCamX = mean(0);
-  settings.centerCamY = mean(1);
-  settings.refDistM = mean(2);
-  resetAllTrackedPose();
+  commitCenter([mean(0), mean(1), mean(2)]);
+}
+
+function commitCenter(center) {
+  [settings.centerCamX, settings.centerCamY, settings.refDistM] = center;
+  invalidateTracking();
   saveSettings();
-  syncUiFromSettings();
+  syncCenterUi();
 }
 
 let keepSetupMessage = false;
@@ -1127,6 +1270,8 @@ async function refreshVmtStatus() {
   try {
     const st = await window.vrApi.getVmtStatus();
     vmtStatus = st;
+    if (!st.hmdConnected) headingFailed = false;
+    syncHeadingUi();
     if (isRunning) {
       syncTrackingStatusToMain(false);
     }
@@ -1182,6 +1327,8 @@ function applyTheme(theme = settings.theme, colors = settings.colors) {
   const preset = resolvedTheme(theme);
   const custom = theme === 'custom';
   currentColors = custom ? colors : palette({ base: preset });
+  els.leftReadout.style.setProperty('--marker', currentColors.leftHand);
+  els.rightReadout.style.setProperty('--marker', currentColors.rightHand);
   const key = custom ? colors.palm + colors.tile : preset;
   if (activeIcon === key) return;
   activeIcon = key;
@@ -1194,11 +1341,19 @@ function applyAppearance() {
   els.languageSelect.value = settings.locale;
   els.themeSelect.value = settings.theme;
   applyLanguage();
+  syncCenterUi();
+  updateReadouts();
   els.pillVmt.title = els.pillVmt.textContent;
   updateLocoLiveUi();
 }
 
 function bindEvents() {
+  // Pointer clicks on a preset should leave Space available for centering.
+  // Keyboard activation keeps normal button focus and accessibility behavior.
+  document.addEventListener('click', event => {
+    const button = event.target.closest?.('button');
+    if (event.detail > 0 && button && button === document.activeElement && !button.closest('dialog')) button.blur();
+  });
   els.languageSelect.addEventListener('change', () => {
     settings.locale = els.languageSelect.value;
     applyAppearance();
@@ -1231,16 +1386,40 @@ function bindEvents() {
   els.chkPreview.addEventListener('change', () => {
     settings.previewEnabled = els.chkPreview.checked;
     refreshPreview();
+    syncUiFromSettings();
     saveSettings();
   });
-  els.btnCalibrate.addEventListener('click', calibrateCenter);
-
-  els.btnQuickMode.addEventListener('click', () => {
-    settings.controlMode = settings.controlMode === 'wand' ? 'hands' : 'wand';
-    applyPresetToTrackers(true);
-    saveSettings(settings);
-    syncUiFromSettings();
+  els.viewCamera.addEventListener('click', () => setPreviewMode('camera'));
+  els.viewPose.addEventListener('click', () => setPreviewMode('pose'));
+  els.btnAutoCenter.addEventListener('click', () => {
+    if (!isRunning) return;
+    if (capture) setCapture(null);
+    else setCapture(new CenterCapture(performance.now() / 1000), 'holdBoth');
   });
+  els.btnCalibrate.addEventListener('click', calibrateCenter);
+  els.btnDeskSetup.addEventListener('click', () => setMount(false, true));
+  els.btnAlignDesk.addEventListener('click', () => setDeskHeading('align'));
+  els.btnResetHeading.addEventListener('click', () => setDeskHeading('reset'));
+  els.btnResetCenter.addEventListener('click', () => {
+    resetCenter();
+    syncUiFromSettings();
+    saveSettings();
+  });
+  for (const { key, slider, reset, side, minus, plus } of rollControls) {
+    function setRoll(deg, commit) {
+      settings[key] = deg;
+      trackers[side].quatFilter.reset();
+      syncUiFromSettings();
+      saveSettings(settings, commit);
+    }
+    slider.addEventListener('input', () => setRoll(Number(slider.value), false));
+    slider.addEventListener('change', () => setRoll(Number(slider.value), true));
+    reset.addEventListener('click', () => setRoll(0, true));
+    minus.addEventListener('click', () => setRoll(-90, true));
+    plus.addEventListener('click', () => setRoll(90, true));
+  }
+
+  els.btnQuickMode.addEventListener('click', toggleControllerMode);
 
   document.querySelectorAll('.segmented').forEach((groupEl) => {
     const groupName = groupEl.dataset.group;
@@ -1248,11 +1427,12 @@ function bindEvents() {
       const btn = ev.target.closest('button[data-value]');
       if (!btn) return;
       const val = btn.dataset.value;
+      if (settings[groupName] === val) return;
       settings[groupName] = val;
       if (groupName === 'lensMode') {
-        settings.refDistM = (LENS_PRESETS[val] || LENS_PRESETS.wide).refDist;
-        resetAllTrackedPose();
+        resetCenter();
       } else if (groupName === 'controlMode') {
+        invalidateTracking();
         applyPresetToTrackers(true);
       } else if (groupName === 'smoothLevel') {
         applyPresetToTrackers(false);
@@ -1294,8 +1474,15 @@ function bindEvents() {
 
   els.chkMirror.addEventListener('change', () => {
     settings.mirrorFrame = els.chkMirror.checked;
-    resetAllTrackedPose();
     saveSettings(settings, true);
+  });
+
+  els.chkSourceMirrored.addEventListener('change', () => {
+    settings.sourceMirrored = els.chkSourceMirrored.checked;
+    resetCenter();
+    refreshPreview();
+    syncUiFromSettings();
+    saveSettings();
   });
 
   els.chkFlipPalm.addEventListener('change', () => {
@@ -1306,19 +1493,17 @@ function bindEvents() {
 
   if (els.chkSwapHands) {
     els.chkSwapHands.addEventListener('change', () => {
+      if (settings.swapHands !== els.chkSwapHands.checked) {
+        [settings.spanLeft, settings.spanRight] = [settings.spanRight, settings.spanLeft];
+      }
       settings.swapHands = els.chkSwapHands.checked;
-      resetAllTrackedPose();
+      invalidateTracking();
+      syncUiFromSettings();
       saveSettings(settings, true);
     });
   }
 
-  els.chkCamOnHmd.addEventListener('change', () => {
-    settings.cameraOnHmd = els.chkCamOnHmd.checked;
-    settings.mirrorFrame = !settings.cameraOnHmd;
-    resetAllTrackedPose();
-    saveSettings(settings, true);
-    syncUiFromSettings();
-  });
+  els.chkCamOnHmd.addEventListener('change', () => setMount(els.chkCamOnHmd.checked));
 
   if (els.chkGesturesEnabled) {
     els.chkGesturesEnabled.addEventListener('change', () => {
@@ -1356,9 +1541,13 @@ function bindEvents() {
     switchCameraTo(els.cameraSelect.value);
   });
 
-  els.btnRefreshCameras.addEventListener('click', () => enumerateVideoCameras(!isRunning).catch(err => {
+  const refreshCameras = () => enumerateVideoCameras(false).catch(err => {
     write(els.cameraMeta, 'camRefreshFailed', { error: err });
-  }));
+  });
+  els.btnRefreshCameras.addEventListener('click', refreshCameras);
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+    if (!cameraBusy) refreshCameras();
+  });
 
   els.btnApplyOsc.addEventListener('click', async () => {
     settings.oscIp = els.oscIp.value.trim() || '127.0.0.1';
@@ -1369,9 +1558,10 @@ function bindEvents() {
   });
 
   els.btnResetSettings.addEventListener('click', async () => {
+    clearDeskHeading();
     const { cameraDeviceId, cameraLabel, locale, theme, colors } = settings;
     Object.assign(settings, DEFAULT_SETTINGS, { cameraDeviceId, cameraLabel, locale, theme, colors });
-    resetAllTrackedPose();
+    invalidateTracking();
     applyPresetToTrackers(true);
     refreshPreview();
     saveSettings(settings, true);
@@ -1431,7 +1621,11 @@ function bindEvents() {
   });
 
   window.addEventListener('keydown', (ev) => {
-    if (colorEditor?.editing || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (els.replayDialog.open || colorEditor?.editing || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === 'Escape' && capture) {
+      setCapture(null);
+      return;
+    }
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (ev.key === ' ' && (tag === 'BUTTON' || tag === 'SUMMARY')) return;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
@@ -1443,6 +1637,8 @@ function bindEvents() {
     if (key === ' ') {
       ev.preventDefault();
       calibrateCenter();
+    } else if (lower === 'v' || ev.code === 'KeyV') {
+      setPreviewMode(settings.previewMode === 'pose' ? 'camera' : 'pose');
     } else if (lower === 'l' || ev.code === 'KeyL') {
       if (settings.locoSource === 'off') {
         settings.locoSource = lastActiveLocoSource || 'gesture';
@@ -1455,10 +1651,7 @@ function bindEvents() {
       sendLocoConfigToMain();
       syncUiFromSettings();
     } else if (lower === 'g' || ev.code === 'KeyG') {
-      settings.controlMode = settings.controlMode === 'wand' ? 'hands' : 'wand';
-      applyPresetToTrackers(true);
-      saveSettings(settings, true);
-      syncUiFromSettings();
+      toggleControllerMode();
     } else if (
       (lower === 's' || ev.code === 'KeyS') &&
       !(settings.locoSource === 'keyboard' && settings.locoKeyPreset === 'wasd')
@@ -1473,8 +1666,7 @@ function bindEvents() {
       !(settings.locoSource === 'keyboard' && settings.locoKeyPreset === 'wasd')
     ) {
       settings.lensMode = settings.lensMode === 'wide' ? 'normal' : 'wide';
-      settings.refDistM = LENS_PRESETS[settings.lensMode].refDist;
-      resetAllTrackedPose();
+      resetCenter();
       saveSettings(settings, true);
       syncUiFromSettings();
     } else if (lower === 'f' || ev.code === 'KeyF') {
@@ -1484,7 +1676,6 @@ function bindEvents() {
       syncUiFromSettings();
     } else if (lower === 'm' || ev.code === 'KeyM') {
       settings.mirrorFrame = !settings.mirrorFrame;
-      resetAllTrackedPose();
       saveSettings(settings, true);
       syncUiFromSettings();
     } else if (lower === 'h' || ev.code === 'KeyH') {
@@ -1494,16 +1685,14 @@ function bindEvents() {
       syncTrackingStatusToMain(false);
       syncUiFromSettings();
     } else if (lower === 'c' || ev.code === 'KeyC') {
-      settings.cameraOnHmd = !settings.cameraOnHmd;
-      settings.mirrorFrame = !settings.cameraOnHmd;
-      resetAllTrackedPose();
-      saveSettings(settings, true);
-      syncUiFromSettings();
+      setMount(!settings.cameraOnHmd);
     } else if (key === '[' || ev.code === 'BracketLeft') {
+      if (settings.cameraOnHmd) return;
       settings.cameraTiltDeg = clamp(settings.cameraTiltDeg - 5, -60, 60);
       saveSettings(settings, true);
       syncUiFromSettings();
     } else if (key === ']' || ev.code === 'BracketRight') {
+      if (settings.cameraOnHmd) return;
       settings.cameraTiltDeg = clamp(settings.cameraTiltDeg + 5, -60, 60);
       saveSettings(settings, true);
       syncUiFromSettings();
@@ -1522,6 +1711,14 @@ function bindEvents() {
       }
     }
   });
+}
+
+function toggleControllerMode() {
+  settings.controlMode = settings.controlMode === 'wand' ? 'hands' : 'wand';
+  invalidateTracking();
+  applyPresetToTrackers(true);
+  saveSettings();
+  syncUiFromSettings();
 }
 
 async function runSmokeTest() {
@@ -1570,6 +1767,16 @@ async function bootstrap() {
   }
 
   setCameraBusy(true);
+  initReplay({
+    document, t, write, drawHandOverlay,
+    begin() {
+      stopTracking('replayFinished');
+      detector?.close();
+      detector = null;
+      updateDetectorBadge();
+      return { settings: { ...settings }, colors: currentColors, ...referenceFrame() };
+    },
+  });
   const info = await window.vrApi.getAppInfo();
   document.getElementById('appVersion').textContent = '· v' + info.version;
   await window.vrApi.setEndpoint(settings.oscIp, settings.oscPort);

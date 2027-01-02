@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import dgram from 'node:dgram';
 import { GlobalInputPoller, decodeKeyMaskToJoystick } from '../src/main/globalInputPoller.js';
 import { VmtOscBridge } from '../src/main/vmtOsc.js';
 
@@ -19,6 +20,17 @@ const frame = {
 };
 const joystick = '/VMT/Input/Joystick';
 const buttons = '/VMT/Input/Button';
+
+{
+  const { bridge, sent } = captureBridge();
+  bridge.setExternalJoystick(1, { active: true, x: 0.25 });
+  bridge.sendKeepaliveForActiveJoysticks(true, true);
+  bridge.sendKeepaliveForActiveJoysticks(true, false);
+  bridge.sendKeepaliveForActiveJoysticks(false, false);
+  const poses = sent.filter(p => p.address.endsWith('/Driver'));
+  assert.deepEqual(poses.map(p => p.address), ['/VMT/Follow/Driver', '/VMT/Joint/Driver', '/VMT/Room/Driver']);
+  assert.deepEqual(poses.map(p => p.args[4]), [-0.22, -0.22, 1.05]);
+}
 
 for (const event of ['error', 'exit']) {
   const { bridge, sent } = captureBridge();
@@ -40,6 +52,8 @@ for (const event of ['error', 'exit']) {
   assert.equal(poller.lastMask, 0);
   bridge.sendKeepaliveForActiveJoysticks();
   assert.deepEqual(sent.filter((p) => p.address === joystick).map((p) => p.args[4]), [1, 0]);
+  poller.stop();
+  bridge.stop();
 }
 
 {
@@ -105,4 +119,92 @@ try {
   Date.now = clock;
 }
 
+{
+  const { bridge, sent } = captureBridge();
+  bridge.sendGamepadJoystick({ devIdx: 1, x: 0.75, touch: true }, true, true);
+  assert.equal(bridge.lastPose[1].placeholder, true);
+  assert.equal(sent[0].address, '/VMT/Follow/Driver');
+  bridge.sendGamepadJoystick({ devIdx: 1, x: 0 }, true, true);
+  assert.equal(bridge.lastPose[1], null);
+  assert.equal(sent.at(-1).args[1], 0);
+  bridge.setExternalJoystick(1, { active: true, x: 1 });
+  bridge.sendKeepaliveForActiveJoysticks(true, false);
+  bridge.setExternalJoystick(1, { active: false });
+  assert.equal(bridge.lastPose[1], null);
+  bridge.sendHandFrame({ ...frame, joySource: 'KB', joyY: 1, joyTouch: true });
+  assert.equal(bridge.lastSentJoyActive[1], false, 'A late frame must not re-apply a released key');
+  bridge.sendGamepadJoystick({ devIdx: 1, y: 1 }, false, false);
+  bridge.sendGamepadJoystick({ devIdx: 1 }, false, false);
+  assert.equal(bridge.lastPose[1].placeholder, false);
+  assert.equal(bridge.releaseTimers.size, 1);
+  bridge.sendJoystick({ devIdx: 1, x: 1 });
+  assert.equal(bridge.releaseTimers.size, 0);
+  bridge.stop();
+}
+
+{
+  const { bridge, sent } = captureBridge();
+  const hello = () => bridge._handleIncoming({ address: '/VMT/Out/Alive', args: ['0.15'] });
+  hello();
+  bridge._handleIncoming({ address: '/VMT/Out/Devices/List', args: ['0:HMD'] });
+  bridge._handleIncoming({ address: '/VMT/Out/Unavailable', args: [1, 'offline'] });
+  assert.equal(bridge.getStatus().hmdConnected, true);
+  bridge.lastAliveTimeMs -= 5000;
+  assert.equal(bridge.getStatus().unavailableReason, '');
+  hello();
+  hello();
+  assert.equal(bridge.getStatus().ready, true);
+  assert.equal(bridge.getStatus().hmdConnected, false);
+  assert.equal(sent.filter(p => p.address === '/VMT/SetRoomMatrix/Temporary').length, 2);
+}
+
+// A stalled helper must stop movement, reject a late mask and schedule a retry.
+{
+  const poller = new GlobalInputPoller();
+  const masks = [];
+  poller.on('mask', m => masks.push(m));
+  const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill() { this.killed = true; } });
+  poller._attachChild(child);
+  child.stdout.emit('data', 'READY\nM:');
+  child.stdout.emit('data', '1\nM:1\nM:1garbage\nM:4096\n');
+  assert.deepEqual(masks, [1]);
+  const released = once(poller, 'mask');
+  let guard;
+  try {
+    await Promise.race([released, new Promise((_, reject) => {
+      guard = setTimeout(() => reject(new Error('Stalled poller did not release keys')), 2500);
+    })]);
+    assert.deepEqual(masks, [1, 0]);
+    assert.equal(child.killed, true);
+    assert.ok(poller.retryTimer);
+    child.stdout.emit('data', 'READY\nM:1\n');
+    assert.deepEqual(masks, [1, 0]);
+  } finally {
+    clearTimeout(guard);
+    poller.stop();
+  }
+  assert.equal(poller.retryTimer, null);
+}
+
+// Use an ephemeral local port. Do not contact the real driver.
+{
+  const blocker = dgram.createSocket('udp4');
+  blocker.bind(0, '127.0.0.1');
+  await once(blocker, 'listening');
+  const { bridge } = captureBridge();
+  bridge.listenPort = blocker.address().port;
+  try {
+    bridge.start();
+    await once(bridge.recvSocket, 'error');
+    assert.equal(bridge.getStatus().listenConflict, true);
+    blocker.close();
+    await once(blocker, 'close');
+    bridge._listen();
+    await once(bridge.recvSocket, 'listening');
+    assert.equal(bridge.getStatus().listenConflict, false);
+  } finally {
+    bridge.stop();
+    try { blocker.close(); } catch {}
+  }
+}
 console.log('TEST_INPUT_OK');

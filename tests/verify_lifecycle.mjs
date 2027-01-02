@@ -69,6 +69,8 @@ async function launch(smoke = false) {
       enableVmtInSettings: async () => ({ ok: true }),
     },
     './vmtOsc': { VmtOscBridge: class {
+      heading = { reset() { calls.heading = null; } };
+      alignDesk() { calls.heading = 90; return true; }
       start() { calls.starts++; }
       stop() {}
       sendHandFrame() { calls.frames++; }
@@ -91,7 +93,7 @@ async function launch(smoke = false) {
   });
   await ready;
   const send = (name, payload, sender = contents) => ipcMain.emit(name, { sender }, payload);
-  const invoke = (name, payload) => handlers.get(name)({}, payload);
+  const invoke = (name, payload, sender = contents) => handlers.get(name)({ sender }, payload);
   return { send, invoke, handlers, timers, intervals, calls, contents, poller, session, app };
 }
 
@@ -101,6 +103,13 @@ async function launch(smoke = false) {
   assert.equal(prefs.path, path.join(os.tmpdir(), 'vr-hand-tracking', 'settings.json'));
   assert.equal(prefs.settings.theme, 'forest');
   assert.equal(prefs.installerLocale, null);
+  assert.equal(invoke('vmt:desk-heading', 'align', {}), false);
+  assert.equal(invoke('vmt:desk-heading', 'unknown'), false);
+  assert.equal(calls.heading, undefined);
+  assert.equal(await invoke('vmt:desk-heading', 'align'), true);
+  assert.equal(calls.heading, 90);
+  assert.equal(await invoke('vmt:desk-heading', 'reset'), true);
+  assert.equal(calls.heading, null);
   send('app:theme-icon', 'gray', {});
   send('app:theme-icon', 'unknown');
   send('app:theme-icon', 'forest');

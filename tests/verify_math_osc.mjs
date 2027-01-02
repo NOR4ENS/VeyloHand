@@ -4,9 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { cameraToVr, controllerPosition, trackingSpace } from '../src/shared/cameraPose.mjs';
 import {
-  HAND_B_LOCAL_LEFT_T,
-  HAND_B_LOCAL_RIGHT_T,
   SMOOTH_PRESETS,
   OneEuroFilterVec,
   QuaternionSmoother,
@@ -14,8 +13,6 @@ import {
   VMT_ENABLE_LEFT_KNUCKLES,
   VMT_ENABLE_RIGHT_KNUCKLES,
   rotateVecX,
-  mat3FromCols,
-  mat3Mul,
   mat3ToQuat,
   quatApply,
   compute6DofPose,
@@ -35,13 +32,17 @@ const {
 const { loadSettingsFromFile, saveSettingsToFile } = require('../src/main/settingsStore.js');
 const { decodeKeyMaskToJoystick } = require('../src/main/globalInputPoller.js');
 
-// Эталонные векторы открытой ладони (wrist->mid_tip) и направления сгиба среднего пальца внутрь ладони
-// в локальной системе OpenVR Knuckles (из driver_vmt.dll OpenHand/ClosedHand)
-const SKELETON_VECTORS = {
-  Right: {
-    fingersLocal: [0.0040, -0.9467, -0.9467], // ориентир + проверка через B_local
-  },
-};
+// VMT v0.15 open hand, after composing parent bones in /pose/raw coordinates.
+// Fixture is independent of production axes, calibration offsets and quaternions.
+function skeleton(hand) {
+  return [
+    [0.03403769, 0.03650266, 0.16472160], // 1 wrist
+    [0.04255127, 0.00226170, 0.07599278], // 7 index
+    [0.04315938, -0.01743053, 0.09608614], // 12 middle
+    [0.04095790, -0.02992787, 0.11549040], // 17 ring
+    [0.03872008, -0.04178507, 0.13539039], // 22 little
+  ].map(([x, y, z]) => [hand === 'Left' ? -x : x, y, z]);
+}
 
 function normVec(v) {
   const n = Math.hypot(v[0], v[1], v[2]);
@@ -112,19 +113,61 @@ function makeMpHand(yawDeg = 0, hand = 'Right') {
   return { img, mpW };
 }
 
-// Восстанавливаем оси (w_right, w_up, z_palm) из выходного кватерниона режима HANDS:
-// rotMat = B_world * B_local_T  =>  B_world = rotMat * inv(B_local_T) = rotMat * B_local_T^T
 function handWorldBasisFromQuat(quat, hand) {
-  const bLocT = hand === 'Right' ? HAND_B_LOCAL_RIGHT_T : HAND_B_LOCAL_LEFT_T;
-  const bLocColRight = [bLocT[0][0], bLocT[0][1], bLocT[0][2]];
-  const bLocColUp = [bLocT[1][0], bLocT[1][1], bLocT[1][2]];
-  const bLocColZ = [bLocT[2][0], bLocT[2][1], bLocT[2][2]];
-  // Помним: столбцы M * (B_local_T)^T = M * строка i B_local_T
-  const wRight = quatApply(quat, bLocColRight);
-  const wUp = quatApply(quat, bLocColUp);
-  const wZPalm = quatApply(quat, bLocColZ);
-  return { wRight, wUp, wZPalm };
+  const [wrist, index, middle, ring, little] = skeleton(hand).map(v => quatApply(quat, v));
+  const wUp = normVec(wrist.map((x, i) => (index[i] + 2 * middle[i] + ring[i]) / 4 - x));
+  const across = little.map((x, i) => (x - index[i]) * (hand === 'Left' ? -1 : 1));
+  const wZPalm = normVec(across.map((_, i) => {
+    const j = (i + 1) % 3, k = (i + 2) % 3;
+    return across[j] * wUp[k] - across[k] * wUp[j];
+  }));
+  return { wUp, wZPalm };
 }
+
+// Check the controller and skeleton together. Raw pose must pivot around the visible palm.
+for (const hand of ['Right', 'Left']) {
+  for (const mounted of [false, true]) {
+    const { img, mpW } = makeMpHand(0, hand);
+    // Center the weighted knuckles exactly above the wrist, removing the fixture's small slant.
+    mpW[13][0] = -mpW[5][0];
+    for (const roll of [-180, -90, -15, 0, 35, 90, 180]) {
+      for (const tilt of [-35, 0, 35]) {
+        const pose = compute6DofPose(img, mpW, hand, 0.5625, mounted, 'hands', tilt, 0.46, false, null, roll);
+        const { wUp } = handWorldBasisFromQuat(pose.quat, hand);
+        const a = roll * Math.PI / 180;
+        const expected = rotateVecX([Math.sin(a), Math.cos(a), 0], -tilt);
+        assert.ok(wUp.every((v, i) => Math.abs(v - expected[i]) < 1e-5), hand + ' up ' + wUp);
+        const center = [0.12, -0.15, -0.59];
+        const pos = controllerPosition(center, pose.quat, hand, 'hands');
+        const bones = skeleton(hand).map(v => quatApply(pose.quat, v));
+        const actual = pos.map((v, i) => v + (bones[0][i] + bones[1][i] + bones[2][i] + bones[4][i]) / 4);
+        assert.ok(actual.every((v, i) => Math.abs(v - center[i]) < 1e-6));
+        assert.deepEqual(controllerPosition(center, pose.quat, hand, 'wand'), center);
+      }
+    }
+    // Reproject a rigid palm at three distances. In VR, forward is always -Z.
+    for (const lens of [{ focalX: 0.46, xyGain: 1.05, zGain: 1 }, { focalX: 0.85, xyGain: 1.25, zGain: 1.15 }]) {
+      const cfg = { cameraOnHmd: mounted, centerCamX: 0, centerCamY: 0, refDistM: 0.55 };
+      const positions = [0, 0.15, 0].map(reach => {
+        const distance = 0.55 + (mounted ? reach : -reach);
+        const scale = lens.focalX / distance;
+        const pixels = mpW.map(([x, y]) => [0.5 + x * scale, 0.5 + y * scale / 0.5625, 0]);
+        const pose = compute6DofPose(pixels, mpW, hand, 0.5625, mounted, 'hands', 30, lens.focalX);
+        return cameraToVr(pose, cfg, lens, true);
+      });
+      assert.ok(Math.abs(positions[1][2] - positions[0][2] + 0.15 * lens.zGain) < 1e-6);
+      assert.deepEqual(positions[0], positions[2]);
+    }
+  }
+}
+for (const mounted of [false, true]) {
+  for (const connected of [false, true]) {
+    const cfg = { cameraOnHmd: mounted, spaceMode: 'auto' };
+    assert.equal(trackingSpace(cfg, connected), !connected ? 'room' : mounted ? 'hmd' : 'follow');
+    for (const spaceMode of ['hmd', 'room']) assert.equal(trackingSpace({ ...cfg, spaceMode }, connected), spaceMode);
+  }
+}
+console.log('TEST_VMT_BONES_AND_REACH_OK');
 
 // 2. Проверка 6DoF ориентации HANDS + flipPalm + 360° без скачков + наклон камеры 35°
 {
@@ -358,6 +401,15 @@ function handWorldBasisFromQuat(quat, hand) {
   bridge.setExternalJoystick(1, { active: true, x: 0.0, y: 1.0, touch: true, click: true }, true);
   bridge.sendKeepaliveForActiveJoysticks(true);
 
+  const { img, mpW } = makeMpHand(0, 'Right');
+  const { quat } = compute6DofPose(img, mpW, 'Right', 0.5625, false, 'hands');
+  const pos = controllerPosition([0.12, -0.18, -0.42], quat, 'Right', 'hands');
+  bridge.sendPose({ devIdx: 2, enableCode: 6, pos, quat, attachToHmd: true, followHmd: true });
+  bridge.setExternalJoystick(2, { active: true, x: 0.2 });
+  bridge.lastPose[2].ts -= 500;
+  bridge.setExternalJoystick(1, { active: false });
+  bridge.sendKeepaliveForActiveJoysticks(true, true);
+
   // Отправляем ответ VMT -> bridge
   const aliveBuf = encodeOscMessage('/VMT/Out/Alive', [{ type: 's', value: 'v0.15' }]);
   const listBuf = encodeOscMessage('/VMT/Out/Devices/List', [{ type: 's', value: '0:vridge_hmd\n1:VMT_1' }]);
@@ -375,6 +427,14 @@ function handWorldBasisFromQuat(quat, hand) {
   assert.equal(st.alive, true, 'Expected bridge alive=true');
   assert.equal(st.version, 'v0.15');
   assert.equal(st.hmdConnected, true);
+  const follow = fullMessages.filter(m => m.address === '/VMT/Follow/Driver');
+  assert.equal(follow.length, 2);
+  assert.deepEqual(follow[0].args, follow[1].args);
+  assert.deepEqual(follow[0].args.slice(0, 3), [2, 6, 0]);
+  assert.equal(follow[0].args[10], 'HMD');
+  assert.ok([...pos, ...quat].every((v, i) => Math.abs(v - follow[0].args[i + 3]) < 1e-6));
+  const { wUp } = handWorldBasisFromQuat(follow[0].args.slice(6, 10), 'Right');
+  assert.ok(wUp[1] > 0.99);
   assert.ok(packets.includes('/VMT/Room/Driver'));
   assert.ok(packets.includes('/VMT/Joint/Driver'), 'Expected pose keepalive for active Left external joystick');
   assert.ok(packets.includes('/VMT/Skeleton/Apply'));

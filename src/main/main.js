@@ -56,6 +56,7 @@ let trackingRequested = false;
 let trackingActive = false;
 let frameTimer = null;
 let attachToHmdHint = true;
+let followHmdHint = false;
 let lastKeyMask = 0;
 let keepaliveTimer = null;
 let vmtSetupPromise = null;
@@ -105,7 +106,7 @@ function syncKeepaliveTimer(activeAny) {
   if (trackingActive && locoConfig.source === 'keyboard' && activeAny) {
     if (!keepaliveTimer) {
       keepaliveTimer = setInterval(() => {
-        vmtBridge.sendKeepaliveForActiveJoysticks(attachToHmdHint);
+        vmtBridge.sendKeepaliveForActiveJoysticks(attachToHmdHint, followHmdHint);
       }, 33);
     }
   } else if (keepaliveTimer) {
@@ -316,8 +317,8 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('vmt:send-joystick', (_ev, payload) => {
-    if (trackingActive && payload && typeof payload.devIdx === 'number') {
-      vmtBridge.sendJoystick(payload);
+    if (trackingActive && locoConfig.source !== 'off' && payload) {
+      vmtBridge.sendGamepadJoystick(payload, attachToHmdHint, followHmdHint);
     }
   });
 
@@ -335,9 +336,8 @@ function registerIpcHandlers() {
     const needPoller = locoConfig.source === 'keyboard';
     if (trackingActive && needPoller) globalPoller.start();
     else globalPoller.stop();
-    if (prevSource === 'keyboard' && !needPoller && trackingActive) {
-      vmtBridge.setExternalJoystick(1, { active: false, x: 0.0, y: 0.0, touch: false, click: false }, true);
-      vmtBridge.setExternalJoystick(2, { active: false, x: 0.0, y: 0.0, touch: false, click: false }, true);
+    if (prevSource !== locoConfig.source && trackingActive) {
+      for (const devIdx of [1, 2]) vmtBridge.releaseJoystick(devIdx);
     }
     applyGlobalKeyMask(lastKeyMask);
     return { globalReady: globalPoller.ready };
@@ -346,9 +346,15 @@ function registerIpcHandlers() {
   ipcMain.on('tracking:heartbeat', trackingHeartbeat);
   ipcMain.on('tracking:set-active', (_ev, payload) => {
     if (!payload) return;
+    const prevAttach = attachToHmdHint;
+    const prevFollow = followHmdHint;
     if (typeof payload.attachToHmd === 'boolean') attachToHmdHint = payload.attachToHmd;
+    followHmdHint = attachToHmdHint && Boolean(payload.followHmd);
     if (payload.active === false) stopTracking();
     if (payload.active === true) trackingRequested = true;
+    if (trackingActive && (prevAttach !== attachToHmdHint || prevFollow !== followHmdHint)) {
+      vmtBridge.updateJoystickSpace(attachToHmdHint, followHmdHint);
+    }
   });
 
   ipcMain.on('vmt:reset-hand', (_ev, devIdx) => {
@@ -358,6 +364,7 @@ function registerIpcHandlers() {
   ipcMain.on('vmt:disable-hand', (_ev, payload) => {
     if (trackingActive && payload && typeof payload.devIdx === 'number') {
       vmtBridge.disableHand(payload.devIdx, payload.pos, payload.quat);
+      if (payload.keepKeyboard && locoConfig.source === 'keyboard') applyGlobalKeyMask(lastKeyMask);
     }
   });
 
@@ -370,6 +377,15 @@ function registerIpcHandlers() {
     ...vmtBridge.getStatus(),
     vmtSetup: await getVmtSetup(),
   }));
+
+  ipcMain.handle('vmt:desk-heading', (event, action) => {
+    if (event.sender !== mainWindow?.webContents) return false;
+    if (action === 'reset') {
+      vmtBridge.heading.reset();
+      return true;
+    }
+    return action === 'align' ? vmtBridge.alignDesk() : false;
+  });
 
   ipcMain.handle('vmt:set-endpoint', (_ev, ip, port) => {
     vmtBridge.setEndpoint(ip, port);

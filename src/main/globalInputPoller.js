@@ -1,6 +1,10 @@
 const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
 
+const STARTUP_TIMEOUT_MS = 10000;
+const POLL_TIMEOUT_MS = 1000;
+const RETRY_DELAY_MS = 1000;
+
 // Фиксированная битовая раскладка виртуальных клавиш движения (без перехвата ввода текста)
 const VK_LIST = [
   0x57, // 0: W
@@ -77,15 +81,18 @@ class GlobalInputPoller extends EventEmitter {
     this.ready = false;
     this.lastMask = 0;
     this.stopped = true;
-    this._stdoutBuf = '';
+    this.retryTimer = null;
+    this.watchdog = null;
+    this.retryDelay = RETRY_DELAY_MS;
   }
 
   start() {
-    if (process.platform !== 'win32' || this.proc) {
+    if (process.platform !== 'win32' || this.proc || this.retryTimer) {
       return;
     }
     const psScript = `
 $ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -109,7 +116,7 @@ $iter = 0
 [Console]::Out.Flush()
 while ($true) {
     $mask = [VrKeyPoller]::PollMask($vks)
-    if ($mask -ne $prev) {
+    if ($mask -ne $prev -or ($iter % 12) -eq 0) {
         $prev = $mask
         [Console]::Out.WriteLine("M:$mask")
         [Console]::Out.Flush()
@@ -142,49 +149,61 @@ while ($true) {
   _attachChild(child) {
     this.stopped = false;
     this.ready = false;
-    this._stdoutBuf = '';
     this.proc = child;
+    let stdoutBuf = '';
+    const disconnect = () => {
+      if (this.proc !== child) return;
+      this._detach();
+      // Never keep moving after an exit, a blocked pipe or a stalled poller.
+      this.emit('mask', 0);
+      if (this.stopped || this.proc) return;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (!this.stopped) this.start();
+      }, this.retryDelay);
+      this.retryTimer.unref();
+      this.retryDelay = Math.min(30000, this.retryDelay * 2);
+    };
+    // Allow time for Add-Type before expecting the ~200 ms periodic samples.
+    this.watchdog = setTimeout(disconnect, STARTUP_TIMEOUT_MS);
+    this.watchdog.unref();
+    child.on('error', disconnect);
+    child.on('exit', disconnect);
+    child.stdout.on('error', disconnect);
+    child.stdout.on('end', disconnect);
     child.stdout.on('data', (chunk) => {
       if (this.proc !== child) return; // Запоздалые данные после остановки или перезапуска.
-      this._stdoutBuf += chunk.toString('utf8');
-      const lines = this._stdoutBuf.split(/\r?\n/);
-      this._stdoutBuf = lines.pop() || '';
+      stdoutBuf += chunk.toString('utf8');
+      const lines = stdoutBuf.split(/\r?\n/);
+      stdoutBuf = lines.pop() || '';
       for (const rawLine of lines) {
+        if (this.proc !== child) return;
         const line = rawLine.trim();
-        if (!line) continue;
-        if (line === 'READY') {
+        if (!this.ready && line === 'READY') {
+          clearTimeout(this.watchdog);
+          this.watchdog = setTimeout(disconnect, POLL_TIMEOUT_MS);
+          this.watchdog.unref();
           this.ready = true;
           this.emit('ready');
-        } else if (line.startsWith('M:')) {
-          const val = Number.parseInt(line.slice(2), 10);
-          if (Number.isFinite(val)) {
+        } else if (this.ready && /^M:\d{1,4}$/.test(line)) {
+          const val = Number(line.slice(2));
+          if (val >= (1 << VK_LIST.length)) continue;
+          this.watchdog.refresh();
+          this.retryDelay = RETRY_DELAY_MS;
+          if (val !== this.lastMask) {
             this.lastMask = val;
             this.emit('mask', val);
           }
         }
       }
     });
-
-    const disconnect = () => {
-      if (this.proc !== child) return;
-      this.proc = null;
-      this.stopped = true;
-      this.ready = false;
-      this.lastMask = 0;
-      this._stdoutBuf = '';
-      // Сбросить движение и обновить индикатор готовности даже при нулевой маске.
-      this.emit('mask', 0);
-    };
-    child.on('error', disconnect);
-    child.on('exit', disconnect);
   }
 
-  stop() {
-    this.stopped = true;
+  _detach() {
+    clearTimeout(this.watchdog);
+    this.watchdog = null;
     this.ready = false;
-    const hadNonZero = this.lastMask !== 0;
     this.lastMask = 0;
-
     if (this.proc) {
       const child = this.proc;
       this.proc = null;
@@ -192,10 +211,16 @@ while ($true) {
         child.kill();
       } catch {}
     }
+  }
 
-    if (hadNonZero) {
-      this.emit('mask', 0);
-    }
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryDelay = RETRY_DELAY_MS;
+    const hadNonZero = this.lastMask !== 0;
+    this._detach();
+    if (hadNonZero) this.emit('mask', 0);
   }
 }
 

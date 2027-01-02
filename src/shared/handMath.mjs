@@ -27,21 +27,24 @@ export const HAND_CONNECTIONS = [
   [0, 17],
 ];
 
-// Точные базисы и смещения центра ладони 31-костного скелета OpenVR (из driver_vmt.dll)
+// VMT v0.15 OpenHandParentSpaceBones, composed into /pose/raw space.
+// Up runs from wrist 1 to (7 + 2*12 + 17)/4, exactly as in compute6DofPose.
+// Use 7→22 only to define the plane. The knuckles aren't level at rest.
 export const HAND_B_LOCAL_RIGHT_T = [
-  [-0.051740, -0.594853, 0.802167],
-  [0.085914, -0.802917, -0.589868],
-  [0.994958, 0.038398, 0.092650],
+  [-0.02522766, -0.79828066, 0.60175705],
+  [0.09706641, -0.60106040, -0.79328715],
+  [0.99495813, 0.03839761, 0.09264959],
 ];
 
 export const HAND_B_LOCAL_LEFT_T = [
-  [-0.051740, 0.594853, -0.802167],
-  [-0.085914, -0.802917, -0.589868],
-  [-0.994958, 0.038398, 0.092650],
+  [-0.02522765, 0.79828063, -0.60175709],
+  [-0.09706648, -0.60106044, -0.79328712],
+  [-0.99495812, 0.03839767, 0.09264963],
 ];
 
-export const HAND_PALM_OFFSET_RIGHT = [0.0396, -0.0051, 0.1180];
-export const HAND_PALM_OFFSET_LEFT = [-0.0396, -0.0051, 0.1180];
+// Centroid of wrist and index, middle, little finger MCPs (bones 1, 7, 12, 22).
+export const HAND_PALM_OFFSET_RIGHT = [0.03961711, -0.00511281, 0.11804773];
+export const HAND_PALM_OFFSET_LEFT = [-0.03961711, -0.00511282, 0.11804773];
 
 export const LENS_PRESETS = {
   wide: { label: "0.5x", focalX: 0.46, refDist: 0.55, xyGain: 1.05, zGain: 1.00 },
@@ -291,6 +294,10 @@ export class OneEuroFilterVec {
   }
 }
 
+function quatDot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+}
+
 export class QuaternionSmoother {
   constructor({
     minCutoff = 1.35,
@@ -302,33 +309,46 @@ export class QuaternionSmoother {
     this.beta = beta;
     this.deadzoneDeg = deadzoneDeg;
     this.glitchAngleDeg = glitchAngleDeg;
-    this.qPrev = null;
-    this.tPrev = null;
-    this._glitchCount = 0;
+    this.reset();
   }
 
   reset() {
     this.qPrev = null;
     this.tPrev = null;
-    this._glitchCount = 0;
+    this.lastAccepted = null;
+    this.pendingTurn = null;
   }
 
   filter(qNew, t, damp = 1.0) {
     const norm = Math.hypot(qNew[0], qNew[1], qNew[2], qNew[3]);
-    if (norm < 1e-8) return [0.0, 0.0, 0.0, 1.0];
+    if (!Number.isFinite(norm) || norm < 1e-8) {
+      this.pendingTurn = null;
+      return this.qPrev?.slice() ?? [0, 0, 0, 1];
+    }
     let q = [qNew[0] / norm, qNew[1] / norm, qNew[2] / norm, qNew[3] / norm];
 
     if (this.qPrev === null || this.tPrev === null) {
-      this.qPrev = q.slice();
+      this.qPrev = this.lastAccepted = q;
       this.tPrev = t;
-      this._glitchCount = 0;
       return q.slice();
     }
 
     const dt = Math.max(t - this.tPrev, 1e-4);
     this.tPrev = t;
 
-    let dot = this.qPrev[0] * q[0] + this.qPrev[1] * q[1] + this.qPrev[2] * q[2] + this.qPrev[3] * q[3];
+    // Detect jumps between measurements. The smoothed pose can legitimately lag
+    // behind a fast turn by >85° for several frames. Two unrelated outliers must
+    // not confirm one another, and q and -q describe the same orientation.
+    const halfAngle = this.glitchAngleDeg * Math.PI / 360;
+    if (dt <= 0.15 && Math.abs(quatDot(this.lastAccepted, q)) < Math.cos(halfAngle) &&
+        (!this.pendingTurn || Math.abs(quatDot(this.pendingTurn, q)) < Math.cos(halfAngle / 2))) {
+      this.pendingTurn = q;
+      return this.qPrev.slice();
+    }
+    this.pendingTurn = null;
+    this.lastAccepted = q;
+
+    let dot = quatDot(this.qPrev, q);
     if (dot < 0.0) {
       q = [-q[0], -q[1], -q[2], -q[3]];
       dot = -dot;
@@ -336,12 +356,6 @@ export class QuaternionSmoother {
 
     const dotClamped = clamp(dot, -1.0, 1.0);
     const angle = 2.0 * Math.acos(dotClamped);
-
-    if ((angle * 180.0) / Math.PI > this.glitchAngleDeg && this._glitchCount < 1) {
-      this._glitchCount += 1;
-      return this.qPrev.slice();
-    }
-    this._glitchCount = 0;
 
     const dzRad = (this.deadzoneDeg * Math.PI) / 180.0;
     let dzScale = 1.0;
@@ -565,7 +579,7 @@ export function computePinchStrength(imgPts, worldPts, tipIdx, aspectHOverW) {
   return Math.min(s3d, s2d);
 }
 
-export function computeRawDepth(imgPts, worldPts, aspectHOverW, focalX = 0.46) {
+function measurePalm(imgPts, worldPts, aspectHOverW, focalX) {
   let s2dSq = 0.0;
   let s3dProjSq = 0.0;
   let s3dFullSq = 0.0;
@@ -585,7 +599,13 @@ export function computeRawDepth(imgPts, worldPts, aspectHOverW, focalX = 0.46) {
   const s3dProj = Math.sqrt(Math.max(s3dProjSq, 1e-8));
   const s3dFull = Math.sqrt(Math.max(s3dFullSq, 1e-8));
   const s3dEff = Math.max(s3dProj, 0.58 * s3dFull);
-  return clamp(focalX * (s3dEff / s2d), 0.15, 1.85);
+  // The 3D span is invariant to a rigid rotation. Keep it separate from
+  // the projected span, which must change when the palm turns edge-on.
+  return { distM: clamp(focalX * (s3dEff / s2d), 0.15, 1.85), palmSpan: s3dFull };
+}
+
+export function computeRawDepth(imgPts, worldPts, aspectHOverW, focalX = 0.46) {
+  return measurePalm(imgPts, worldPts, aspectHOverW, focalX).distM;
 }
 
 export function compute6DofPose(
@@ -598,11 +618,12 @@ export function compute6DofPose(
   cameraTiltDeg = 0.0,
   focalX = 0.46,
   flipPalm = false,
-  distOverride = null
+  distOverride = null,
+  palmRollDeg = 0
 ) {
-  const distM = distOverride === null
-    ? computeRawDepth(imgPts, worldPts, aspectHOverW, focalX)
-    : Number(distOverride);
+  const { distM, palmSpan } = distOverride === null
+    ? measurePalm(imgPts, worldPts, aspectHOverW, focalX)
+    : { distM: Number(distOverride), palmSpan: null };
 
   const palmUvX = 0.25 * (imgPts[0][0] + imgPts[5][0] + imgPts[9][0] + imgPts[17][0]);
   const palmUvY = 0.25 * (imgPts[0][1] + imgPts[5][1] + imgPts[9][1] + imgPts[17][1]);
@@ -668,11 +689,19 @@ export function compute6DofPose(
     const wUp = vCross(zPalm, wRight);
     const bWorld = mat3FromCols(wRight, wUp, zPalm);
     const bLocalT = handLabel === "Right" ? HAND_B_LOCAL_RIGHT_T : HAND_B_LOCAL_LEFT_T;
-    rotMat = mat3Mul(bWorld, bLocalT);
+    // Roll around the palm normal, keeping the palm center fixed even at ±90°.
+    if (palmRollDeg) {
+      const a = palmRollDeg * Math.PI / 180;
+      const c = Math.cos(a), s = Math.sin(a);
+      const roll = [[c, s, 0], [-s, c, 0], [0, 0, 1]];
+      rotMat = mat3Mul(mat3Mul(bWorld, roll), bLocalT);
+    } else {
+      rotMat = mat3Mul(bWorld, bLocalT);
+    }
   }
 
   const quat = mat3ToQuat(rotMat);
-  return { camX, camY, distM, quat, palmFacing };
+  return { camX, camY, distM, palmSpan, quat, palmFacing };
 }
 
 function uvDist(a, b) {
@@ -693,12 +722,29 @@ export function resolveHandLabel(rawCategoryName, mirrorFrame, swapHands = false
   return label;
 }
 
-export function assignHandDetections(detections, trackers, nowSec) {
-  if (!Array.isArray(detections) || detections.length !== 1) {
+export function assignHandDetections(detections, trackers, nowSec, swapHands = false) {
+  // A blurred or occluded hand can yield two copies of the other palm.
+  // Only suppress a copy if two distinct, recent tracks rule out a crossing.
+  if (!Array.isArray(detections)) detections = [];
+  if (detections.length === 2) {
+    const [a, b] = detections;
+    const left = trackers?.Left, right = trackers?.Right;
+    if (uvDist(a.uv, b.uv) < 0.06 &&
+        left?.lastUv && right?.lastUv &&
+        nowSec - left.lastSeenTime < 0.4 && nowSec - right.lastSeenTime < 0.4 &&
+        uvDist(left.lastUv, right.lastUv) > 0.25) {
+      const dl = Math.max(uvDist(a.uv, left.lastUv), uvDist(b.uv, left.lastUv));
+      const dr = Math.max(uvDist(a.uv, right.lastUv), uvDist(b.uv, right.lastUv));
+      if (Math.min(dl, dr) < 0.10 && Math.max(dl, dr) > 0.25) {
+        detections = [b.score > a.score ? b : a];
+      }
+    }
+  }
+  if (detections.length !== 1) {
     if (trackers?.Left) trackers.Left.labelConflictSince = null;
     if (trackers?.Right) trackers.Right.labelConflictSince = null;
   }
-  if (!Array.isArray(detections) || detections.length === 0) {
+  if (detections.length === 0) {
     return [];
   }
 
@@ -709,6 +755,15 @@ export function assignHandDetections(detections, trackers, nowSec) {
     const cand = trackers && trackers[label];
     const prev = trackers && trackers[other];
     if (cand) cand.labelConflictSince = null;
+    // Two hands → one. Do not move the missing controller onto the surviving
+    // palm because of a transient label error. That would give both trackers
+    // the same lastUv and could swap them for the rest of the session.
+    if (prev?.lastUv && cand?.lastUv && nowSec - prev.lastSeenTime < 0.40 &&
+        nowSec - cand.lastSeenTime < 0.40 && uvDist(d.uv, prev.lastUv) < 0.16 &&
+        uvDist(d.uv, prev.lastUv) + 0.08 < uvDist(d.uv, cand.lastUv)) {
+      prev.labelConflictSince = null;
+      return [{ ...d, label: other }];
+    }
     if (
       cand &&
       prev &&
@@ -767,12 +822,26 @@ export function assignHandDetections(detections, trackers, nowSec) {
     ];
   }
 
+  // One hand → two. Keep the known hand even when both raw labels match
+  // and the hands are crossed. Fall back to labels for ambiguous distances.
+  for (const known of [l, r]) {
+    if (!known?.lastUv || nowSec - known.lastSeenTime >= 0.40) continue;
+    const a = uvDist(d0.uv, known.lastUv), b = uvDist(d1.uv, known.lastUv);
+    if (Math.min(a, b) >= 0.16 || Math.abs(a - b) < 0.08) continue;
+    const other = known === l ? 'Right' : 'Left';
+    const label = known === l ? 'Left' : 'Right';
+    return [
+      { ...d0, label: a < b ? label : other },
+      { ...d1, label: a < b ? other : label },
+    ];
+  }
+
   const raw0 = d0.rawLabel === 'Left' ? 'Left' : 'Right';
   const raw1 = d1.rawLabel === 'Left' ? 'Left' : 'Right';
   if (raw0 === raw1) {
     const x0 = d0.uv ? d0.uv[0] : 0.0;
     const x1 = d1.uv ? d1.uv[0] : 1.0;
-    if (x0 <= x1) {
+    if ((x0 <= x1) !== swapHands) {
       return [
         { ...d0, label: 'Left' },
         { ...d1, label: 'Right' },

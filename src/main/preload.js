@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('vrApi', {
   disableHand: (payload) => ipcRenderer.send('vmt:disable-hand', payload),
   parkHands: () => ipcRenderer.invoke('vmt:park-all'),
   getVmtStatus: () => ipcRenderer.invoke('vmt:get-status'),
+  setDeskHeading: action => ipcRenderer.invoke('vmt:desk-heading', action),
   setEndpoint: (ip, port) => ipcRenderer.invoke('vmt:set-endpoint', ip, port),
   inspectVmt: () => ipcRenderer.invoke('vmt:inspect'),
   enableVmtSettings: () => ipcRenderer.invoke('vmt:enable-settings'),

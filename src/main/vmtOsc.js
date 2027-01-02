@@ -1,10 +1,15 @@
 const dgram = require('dgram');
+const { DeskHeading } = require('./deskHeading');
 
 // Для эмулируемых контроллеров Valve Index (Knuckles) в driver_vmt.dll:
 // joyIdx 0 -> /input/trackpad/*, joyIdx 1 -> /input/thumbstick/*
 const VMT_JOYSTICK_THUMBSTICK = 1;
 // UDP может потерять одиночный пакет. Повторяем стабильные значения при следующих кадрах.
 const INPUT_REFRESH_MS = 150;
+const DRIVER_TIMEOUT_MS = 3500;
+const DEVICE_POLL_MS = 2000;
+// Allow a lost list reply and some jitter. Alive reports only the driver.
+const HMD_LIST_TIMEOUT_MS = 2 * DEVICE_POLL_MS + 1000;
 
 function clampUnit(v) {
   const n = Number(v);
@@ -99,6 +104,7 @@ class VmtOscBridge {
     this.recvSocket = null;
     this.pollTimer = null;
 
+    this.heading = new DeskHeading((address, args) => this.send(address, args));
     this._clearDriverStatus();
     this.listenConflict = false;
 
@@ -109,13 +115,17 @@ class VmtOscBridge {
     };
     this.lastZeroButtonsMs = { 1: 0, 2: 0 };
     this.lastSentJoyActive = { 1: false, 2: false };
+    this.releaseTimers = new Map();
     this.digitalInputs = new Map();
   }
 
   _clearDriverStatus() {
+    this.heading.reset(true);
     this.lastAliveTimeMs = null;
+    this.lastListTimeMs = null;
+    this.lastRoomInitMs = null;
     this.vmtVersion = '';
-    this.hmdConnected = false;
+    this.hmdSerial = null;
     this.unavailableReason = '';
   }
 
@@ -125,41 +135,50 @@ class VmtOscBridge {
       this.sendSocket.on('error', () => {});
     }
 
-    if (!this.recvSocket) {
-      const srv = dgram.createSocket('udp4');
-      srv.once('listening', () => { this.listenConflict = false; });
-      srv.on('message', (msg) => {
-        const parsed = decodeOscMessage(msg);
-        if (!parsed) return;
-        this._handleIncoming(parsed);
-      });
-      srv.on('error', (err) => {
-        if (err && err.code === 'EADDRINUSE') {
-          this.listenConflict = true;
-        }
-        try {
-          srv.close();
-        } catch {}
-        this.recvSocket = null;
-      });
-      try {
-        srv.bind(this.listenPort, '127.0.0.1');
-        this.recvSocket = srv;
-      } catch {
-        this.listenConflict = true;
-        this.recvSocket = null;
-      }
-    }
-
+    this._listen();
     this.sendInitRoomMatrix();
     if (!this.pollTimer) {
       this.pollTimer = setInterval(() => {
+        // Another tool can hold the reply port while SteamVR is starting.
+        if (!this.recvSocket) this._listen();
         this.send('/VMT/Get/Devices/List', []);
-      }, 2000);
+      }, DEVICE_POLL_MS);
+    }
+  }
+
+  _listen() {
+    if (this.recvSocket || !this.sendSocket) return;
+    const srv = dgram.createSocket('udp4');
+    this.recvSocket = srv;
+    const failed = () => {
+      if (this.recvSocket !== srv) return;
+      this.recvSocket = null;
+      this.listenConflict = true;
+      this._clearDriverStatus();
+      try { srv.close(); } catch {}
+    };
+    srv.once('listening', () => {
+      if (this.recvSocket !== srv) return;
+      this.listenConflict = false;
+      this.send('/VMT/Get/Devices/List', []);
+    });
+    srv.on('message', (msg) => {
+      if (this.recvSocket !== srv) return;
+      const parsed = decodeOscMessage(msg);
+      if (parsed) this._handleIncoming(parsed);
+    });
+    srv.on('error', failed);
+    try {
+      srv.bind(this.listenPort, '127.0.0.1');
+    } catch {
+      failed();
     }
   }
 
   stop() {
+    this._clearDriverStatus();
+    for (const timer of this.releaseTimers.values()) clearTimeout(timer);
+    this.releaseTimers.clear();
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
@@ -209,36 +228,75 @@ class VmtOscBridge {
   }
 
   sendInitRoomMatrix() {
+    this.lastRoomInitMs = Date.now();
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0].map((v) => ({ type: 'f', value: v }));
     this.send('/VMT/SetRoomMatrix/Temporary', identity);
     this.send('/VMT/SetAutoPoseUpdate', [{ type: 'i', value: 1 }]);
     this.send('/VMT/Get/Devices/List', []);
   }
 
+  _expireStatus(now) {
+    if (this.lastAliveTimeMs !== null &&
+        (now < this.lastAliveTimeMs || now - this.lastAliveTimeMs >= DRIVER_TIMEOUT_MS)) {
+      this._clearDriverStatus();
+    } else if (this.hmdSerial !== null && now - this.lastListTimeMs >= HMD_LIST_TIMEOUT_MS) {
+      this.hmdSerial = null;
+      this.heading.reset(true);
+    }
+  }
+
   _handleIncoming(parsed) {
     const now = Date.now();
+    this._expireStatus(now);
+    if (parsed.address === '/VMT/Out/SubscribedDevice') {
+      if (this.hmdSerial !== null && !this.unavailableReason) this.heading.observe(parsed.args);
+      return;
+    }
+    if (parsed.address !== '/VMT/Out/Alive' && parsed.address !== '/VMT/Out/Devices/List' &&
+        parsed.address !== '/VMT/Out/Unavailable') return;
+    const connected = this.lastAliveTimeMs === null;
+    if (connected) this.digitalInputs.clear();
+    this.lastAliveTimeMs = now;
+    let retryRoomMatrix = false;
     if (parsed.address === '/VMT/Out/Alive') {
-      this.lastAliveTimeMs = now;
       if (parsed.args.length > 0) this.vmtVersion = String(parsed.args[0]);
     } else if (parsed.address === '/VMT/Out/Devices/List') {
-      this.lastAliveTimeMs = now;
       const lines = String(parsed.args[0] || '')
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean);
-      this.hmdConnected = lines.some((l) => l.startsWith('0:'));
+      const serial = lines.find(l => l.startsWith('0:'))?.slice(2) ?? null;
+      if (serial !== this.hmdSerial) this.heading.reset(true);
+      this.hmdSerial = serial;
+      this.lastListTimeMs = now;
     } else if (parsed.address === '/VMT/Out/Unavailable') {
-      this.lastAliveTimeMs = now;
       if (parsed.args.length && Number(parsed.args[0]) !== 0) {
+        this.heading.reset(true);
+        // VMT 0.15 code 1 means the temporary room matrix is missing.
+        // A quick driver restart or a dropped UDP packet can cause this
+        // without interrupting Alive. Wait for code 0 before reporting ready.
+        retryRoomMatrix = Number(parsed.args[0]) === 1 && now - this.lastRoomInitMs >= DEVICE_POLL_MS;
         this.unavailableReason = String(parsed.args[1] || '').trim() || `Ошибка VMT (код ${parsed.args[0]})`;
       } else {
         this.unavailableReason = '';
       }
     }
+    // Always initialize on the first reply, even if the startup send was recent.
+    if (connected || retryRoomMatrix) this.sendInitRoomMatrix();
   }
 
-  sendPose(payload) {
-    const { devIdx, enableCode, pos, quat, attachToHmd } = payload;
+  async alignDesk() {
+    const status = this.getStatus();
+    if (!status.ready || !status.hmdConnected) return false;
+    return this.heading.measure();
+  }
+
+  sendPose(payload, placeholder = false) {
+    const { devIdx, enableCode, attachToHmd, followHmd = false } = payload;
+    const now = Date.now();
+    this._expireStatus(now);
+    const { pos, quat } = attachToHmd && followHmd && this.heading.yaw !== null
+      ? this.heading.rotate(payload.pos, payload.quat) : payload;
     const base = [
       { type: 'i', value: devIdx },
       { type: 'i', value: enableCode },
@@ -252,7 +310,7 @@ class VmtOscBridge {
       { type: 'f', value: quat[3] },
     ];
     if (attachToHmd) {
-      this.send('/VMT/Joint/Driver', [...base, { type: 's', value: 'HMD' }]);
+      this.send(followHmd ? '/VMT/Follow/Driver' : '/VMT/Joint/Driver', [...base, { type: 's', value: 'HMD' }]);
     } else {
       this.send('/VMT/Room/Driver', base);
     }
@@ -260,10 +318,12 @@ class VmtOscBridge {
       this.lastPose[devIdx] = {
         devIdx,
         enableCode,
-        pos: [...pos],
-        quat: [...quat],
+        pos: [...payload.pos],
+        quat: [...payload.quat],
         attachToHmd: Boolean(attachToHmd),
-        ts: Date.now(),
+        followHmd,
+        placeholder,
+        ts: now,
       };
     }
   }
@@ -308,6 +368,7 @@ class VmtOscBridge {
   }
 
   sendJoystick({ devIdx, joyIdx = VMT_JOYSTICK_THUMBSTICK, x = 0.0, y = 0.0, touch = false, click = false }) {
+    if (devIdx !== 1 && devIdx !== 2) return;
     const cx = clampUnit(x);
     const cy = clampUnit(y);
     const isTouched = Boolean(touch) || Math.abs(cx) > 0.01 || Math.abs(cy) > 0.01;
@@ -322,12 +383,38 @@ class VmtOscBridge {
     this._sendDigital('/VMT/Input/Joystick/Touch', devIdx, joyIdx, isTouched);
     this._sendDigital('/VMT/Input/Joystick/Click', devIdx, joyIdx, click);
     if (joyIdx === VMT_JOYSTICK_THUMBSTICK) {
-      this.lastSentJoyActive[devIdx] = isTouched || Boolean(click) || cx !== 0 || cy !== 0;
+      const active = isTouched || Boolean(click) || cx !== 0 || cy !== 0;
+      if (active) this._cancelRelease(devIdx);
+      else if (this.lastSentJoyActive[devIdx]) {
+        this._cancelRelease(devIdx);
+        // An idle stick stops sending frames. Repeat all three release packets
+        // once for UDP loss, unless the stick moved or the device was parked.
+        const timer = setTimeout(() => {
+          this.releaseTimers.delete(devIdx);
+          this.sendJoystick({ devIdx });
+        }, INPUT_REFRESH_MS + 20);
+        timer.unref();
+        this.releaseTimers.set(devIdx, timer);
+      }
+      this.lastSentJoyActive[devIdx] = active;
     }
+  }
+
+  _cancelRelease(devIdx) {
+    const timer = this.releaseTimers.get(devIdx);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.releaseTimers.delete(devIdx);
+  }
+
+  releaseJoystick(devIdx) {
+    if (this.lastPose[devIdx]?.placeholder) this.disableHand(devIdx);
+    else if (this.lastSentJoyActive[devIdx]) this.sendJoystick({ devIdx });
   }
 
   setExternalJoystick(devIdx, state = {}, sendNow = true) {
     if (devIdx !== 1 && devIdx !== 2) return;
+    const wasActive = this.externalJoystick[devIdx].active;
     const next = {
       active: Boolean(state.active),
       x: clampUnit(state.x),
@@ -336,55 +423,60 @@ class VmtOscBridge {
       click: Boolean(state.click),
     };
     this.externalJoystick[devIdx] = next;
-    if (sendNow && (next.active || this.lastSentJoyActive[devIdx])) {
-      this.sendJoystick({
-        devIdx,
-        joyIdx: VMT_JOYSTICK_THUMBSTICK,
-        x: next.x,
-        y: next.y,
-        touch: next.touch,
-        click: next.click,
-      });
-    }
+    if (!sendNow) return;
+    if (next.active) this.sendJoystick({ devIdx, ...next });
+    else if (wasActive) this.releaseJoystick(devIdx);
   }
 
-  sendKeepaliveForActiveJoysticks(attachToHmd = true) {
+  _ensureJoystickPose(devIdx, attachToHmd, followHmd) {
     const now = Date.now();
+    const pose = this.lastPose[devIdx];
+    // Never reuse a pose in a different reference space.
+    if (pose && pose.attachToHmd === attachToHmd && pose.followHmd === followHmd) {
+      if (now >= pose.ts && now - pose.ts < 250) return;
+      this.sendPose(pose, pose.placeholder);
+    } else {
+      this.sendPose({
+        devIdx,
+        enableCode: devIdx === 1 ? 5 : 6,
+        pos: [devIdx === 1 ? -0.22 : 0.22, attachToHmd ? -0.22 : 1.05, -0.35],
+        quat: [0.0, 0.0, 0.0, 1.0],
+        attachToHmd,
+        followHmd,
+      }, true);
+    }
+    if (now - (this.lastZeroButtonsMs[devIdx] || 0) >= 2000) this.sendZeroControls(devIdx);
+  }
+
+  // Standalone gamepad messages arrive before the camera has seen a hand.
+  sendGamepadJoystick(payload, attachToHmd, followHmd) {
+    const { devIdx } = payload;
+    if ((devIdx !== 1 && devIdx !== 2) || this.externalJoystick[devIdx].active) return;
+    if (!payload.touch && !payload.click && !clampUnit(payload.x) && !clampUnit(payload.y)) {
+      this.releaseJoystick(devIdx);
+      return;
+    }
+    this._ensureJoystickPose(devIdx, attachToHmd, followHmd);
+    this.sendJoystick(payload);
+  }
+
+  updateJoystickSpace(attachToHmd, followHmd) {
+    for (const devIdx of [1, 2]) {
+      // The renderer clears its gamepad history on a space change. Let the
+      // next fresh sample recreate the controller if the stick is still held.
+      if (this.lastPose[devIdx]?.placeholder && !this.externalJoystick[devIdx].active) {
+        this.disableHand(devIdx);
+      }
+    }
+    this.sendKeepaliveForActiveJoysticks(attachToHmd, followHmd);
+  }
+
+  sendKeepaliveForActiveJoysticks(attachToHmd = true, followHmd = false) {
     for (const devIdx of [1, 2]) {
       const ext = this.externalJoystick[devIdx];
       if (!ext || !ext.active) continue;
-      const lp = this.lastPose[devIdx];
-      if (!lp || now - lp.ts >= 250) {
-        if (lp) {
-          this.sendPose({
-            ...lp,
-            attachToHmd: lp.attachToHmd !== undefined ? lp.attachToHmd : Boolean(attachToHmd),
-          });
-        } else {
-          const neutralPos =
-            devIdx === 1
-              ? [-0.22, attachToHmd ? -0.22 : 1.05, -0.35]
-              : [0.22, attachToHmd ? -0.22 : 1.05, -0.35];
-          this.sendPose({
-            devIdx,
-            enableCode: devIdx === 1 ? 5 : 6,
-            pos: neutralPos,
-            quat: [0.0, 0.0, 0.0, 1.0],
-            attachToHmd: Boolean(attachToHmd),
-          });
-        }
-        if (now - (this.lastZeroButtonsMs[devIdx] || 0) >= 2000) {
-          this.sendZeroControls(devIdx);
-        }
-      }
-      this.sendJoystick({
-        devIdx,
-        joyIdx: VMT_JOYSTICK_THUMBSTICK,
-        x: ext.x,
-        y: ext.y,
-        touch: ext.touch,
-        click: ext.click,
-      });
+      this._ensureJoystickPose(devIdx, attachToHmd, followHmd);
+      this.sendJoystick({ devIdx, ...ext });
     }
   }
 
@@ -401,6 +493,7 @@ class VmtOscBridge {
     joyY = 0.0,
     joyTouch = false,
     joyClick = false,
+    joySource = '',
   }) {
     const trig = Math.max(0, clampUnit(triggerVal));
     const grip = Math.max(0, clampUnit(gripVal));
@@ -463,6 +556,12 @@ class VmtOscBridge {
     this._sendDigital('/VMT/Input/Button', devIdx, 1, btnA);
     this._sendDigital('/VMT/Input/Button', devIdx, 3, btnB);
 
+    // Keyboard state is authoritative in main. A queued renderer frame can
+    // still contain a held key after its release or a poller failure.
+    if (joySource === 'KB') {
+      joyX = joyY = 0;
+      joyTouch = joyClick = false;
+    }
     const ext = this.externalJoystick[devIdx];
     const finalX = ext && ext.active ? ext.x : clampUnit(joyX);
     const finalY = ext && ext.active ? ext.y : clampUnit(joyY);
@@ -512,6 +611,7 @@ class VmtOscBridge {
 
   disableHand(devIdx, pos = [0, 1, -0.4], quat = [0, 0, 0, 1]) {
     this.resetHandInputs(devIdx, true);
+    this._cancelRelease(devIdx);
     this.digitalInputs.delete(devIdx);
     if (devIdx === 1 || devIdx === 2) {
       this.lastPose[devIdx] = null;
@@ -525,13 +625,15 @@ class VmtOscBridge {
   }
 
   getStatus() {
-    const alive = this.lastAliveTimeMs !== null && Date.now() - this.lastAliveTimeMs < 3500;
+    this._expireStatus(Date.now());
+    const alive = this.lastAliveTimeMs !== null;
     return {
       alive,
       ready: alive && !this.unavailableReason && !this.listenConflict,
-      version: this.vmtVersion,
-      hmdConnected: alive && this.hmdConnected,
-      unavailableReason: this.unavailableReason,
+      version: alive ? this.vmtVersion : '',
+      hmdConnected: this.hmdSerial !== null,
+      deskHeading: alive && this.heading.yaw !== null ? Math.round(this.heading.yaw * 180 / Math.PI) : null,
+      unavailableReason: alive ? this.unavailableReason : '',
       listenConflict: this.listenConflict,
       ip: this.ip,
       port: this.port,

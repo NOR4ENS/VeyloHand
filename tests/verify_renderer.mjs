@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as math from '../src/shared/handMath.mjs';
 import * as projection from '../src/shared/cameraPose.mjs';
+import * as tracking from '../src/shared/trackingFrame.mjs';
+import { CenterCapture } from '../src/shared/calibration.mjs';
+import { drawPoseView } from '../src/renderer/poseView.mjs';
 import * as i18n from '../src/renderer/i18n.mjs';
 import * as palettes from '../src/renderer/palette.mjs';
 
@@ -38,9 +41,17 @@ assert.equal(projection.calibratedCenter({ samples }, 2), null);
 // Exercise the actual frame loop and event handlers without webcam, SteamVR or a real desktop.
 const noop = () => {};
 const events = [];
+const windowEvents = {};
+const key = code => windowEvents.keydown({ code, key: code.slice(-1).toLowerCase() });
 const dom = new Map();
 let now = 1000, stick = 0, stopped = 0, result = { landmarks: [] };
-const ctx = new Proxy({}, { get: () => noop });
+let cameraDraws = 0, poseDraws = 0;
+const detectorRequests = [];
+const ctx = new Proxy({
+  measureText: () => ({ width: 100 }),
+  drawImage() { cameraDraws++; },
+  createRadialGradient() { poseDraws++; return { addColorStop: noop }; },
+}, { get: (o, k) => o[k] ?? noop });
 const element = () => ({
   dataset: {}, style: { setProperty: noop, removeProperty: noop }, setAttribute(name, value) { this[name] = value; },
   classList: { toggle(name, state) { this[name] = state; }, remove: noop, add: noop },
@@ -65,11 +76,18 @@ const vrApi = new Proxy({
   { get: (o, k) => o[k] ?? ((...args) => { events.push([k, ...args]); }) });
 const media = { matches: false, addEventListener(event, fn) { this[event] = fn; } };
 const sandbox = {
-  ...math, ...projection, ...i18n, ...palettes, document, window: { vrApi, addEventListener: noop, matchMedia: () => media },
+  CenterCapture, drawPoseView,
+  ...math, ...projection, ...tracking, ...i18n, ...palettes, document, window: { vrApi, addEventListener(type, fn) { windowEvents[type] = fn; }, matchMedia: () => media },
   performance: { now: () => now }, setTimeout, clearTimeout, console: { error: noop },
   OffscreenCanvas: class { getContext() { return ctx; } },
   navigator: { language: 'en-US', mediaDevices, getGamepads: () => [{ axes: [stick, 0, 0], buttons: [], connected: true }] },
-  fakeDetector: { detect: () => result, close: noop },
+  fakeDetector: {
+    detect(canvas, time, discontinuity) {
+      detectorRequests.push({ time, discontinuity });
+      return result;
+    },
+    close: noop,
+  },
 };
 vrApi.isSmokeTest = false;
 const source = readFileSync(new URL('../src/renderer/renderer.js', import.meta.url), 'utf8');
@@ -116,7 +134,7 @@ const frame = async ms => { now += ms; await api.frame(); };
 const world = Array.from({ length: 21 }, (_, i) => ({ x: 0.018 * (Math.floor((i - 1) / 4) - 2), y: -0.07 - (i % 4) * 0.01, z: 0 }));
 world[0] = { x: 0, y: 0, z: 0 };
 result = { landmarks: [world.map(p => ({ x: p.x + 0.5, y: p.y + 0.5, z: 0 }))], worldLandmarks: [world],
-  handedness: [[{ categoryName: 'Right', score: 0.99 }]] };
+  handedness: [[{ categoryName: 'Left', score: 0.99 }]] };
 await frame(16);
 assert.ok(api.running());
 const left = api.trackers.Left;
@@ -168,6 +186,210 @@ await dom.get('btnResetSettings').click();
 assert.equal(api.settings.locale, 'en');
 assert.equal(api.settings.theme, 'forest');
 assert.deepEqual(events.find(e => e[0] === 'setEndpoint'), ['setEndpoint', '127.0.0.1', 39570]);
+// Desk input is camera-native. A raised left hand is on the right of the raw image.
+const sample = (cx, dist) => {
+  const xyz = Array.from({ length: 21 }, () => [0, 0, 0]);
+  xyz[0] = [0, 0.06, 0];
+  xyz[5] = [-0.03, -0.02, 0];
+  xyz[9] = [0, -0.02, 0];
+  xyz[13] = [0.03, -0.02, 0];
+  xyz[17] = [0.03, -0.02, 0];
+  const f = math.LENS_PRESETS[api.settings.lensMode].focalX;
+  return { landmarks: [xyz.map(([x, y]) => ({ x: 0.5 + f * (x + cx) / dist, y: 0.5 + f * y / (0.75 * dist), z: 0 }))],
+    worldLandmarks: [xyz.map(([x, y, z]) => ({ x, y, z }))],
+    handedness: [[{ categoryName: 'Left', score: 0.99 }]] };
+};
+const sent = () => events.filter(e => e[0] === 'sendHandFrame').at(-1)[1];
+const change = (id, checked) => {
+  dom.get(id).checked = checked;
+  dom.get(id).change();
+};
+vrApi.getVmtStatus = async () => ({ ready: true, alive: true, hmdConnected: true });
+await api.refreshVmtStatus();
+result = sample(0.12, 0.55);
+await frame(20);
+const desk = sent();
+assert.equal(desk.devIdx, 1);
+assert.equal(desk.attachToHmd, true);
+assert.equal(desk.followHmd, true);
+assert.ok(left.samples.at(-1).camX < -0.11);
+assert.equal(dom.get('deskHeadingOptions').hidden, false);
+assert.equal(dom.get('btnAlignDesk').disabled, false);
+assert.equal(dom.get('btnResetHeading').disabled, true);
+let deskHeading = null;
+vrApi.getVmtStatus = async () => ({ ready: true, alive: true, hmdConnected: true, deskHeading });
+vrApi.setDeskHeading = async action => {
+  deskHeading = action === 'align' ? 90 : null;
+  return true;
+};
+const alignment = dom.get('btnAlignDesk').click();
+assert.equal(dom.get('btnAlignDesk').disabled, true);
+await alignment;
+assert.match(dom.get('headingHint').textContent, /90°/);
+assert.equal(dom.get('btnResetHeading').disabled, false);
+assert.equal(left.activeInVr, false);
+await dom.get('btnResetHeading').click();
+assert.equal(dom.get('btnResetHeading').disabled, true);
+vrApi.setDeskHeading = async () => false;
+await dom.get('btnAlignDesk').click();
+assert.match(dom.get('headingHint').textContent, /unchanged/);
+await frame(20);
+key('KeyM');
+await frame(20);
+assert.equal(detectorRequests.at(-1).discontinuity, false, 'Preview mirror leaves detection intact');
+assert.equal(sent().devIdx, 1);
+for (const k of ['pos', 'quat']) assert.ok(sent()[k].every((v, i) => Math.abs(v - desk[k][i]) < 1e-9));
+dom.get('btnCalibrate').click();
+assert.ok(Math.abs(api.settings.centerCamX + 0.12) < 1e-7);
+change('chkMirror', true);
+assert.ok(Math.abs(api.settings.centerCamX + 0.12) < 1e-7);
+await frame(20);
+const startZ = sent().pos[2];
+result = sample(0.12, 0.35);
+for (let i = 0; i < 40; i++) await frame(16);
+assert.ok(sent().pos[2] < startZ - 0.18);
+key('KeyC');
+assert.equal(api.settings.centerCamX, 0);
+assert.equal(api.settings.cameraOnHmd, true);
+assert.equal(dom.get('deskHeadingOptions').hidden, true);
+assert.equal(left.samples.length, 0);
+assert.equal(events.filter(e => e[0] === 'setTrackingActive').at(-1)[1].followHmd, false);
+await frame(20);
+assert.ok(left.samples.at(-1).camX > 0.11);
+assert.equal(sent().followHmd, false);
+assert.equal(sent().attachToHmd, true);
+const mountedZ = sent().pos[2];
+result = sample(0.12, 0.55);
+for (let i = 0; i < 40; i++) await frame(16);
+assert.ok(sent().pos[2] < mountedZ - 0.18);
+change('chkCamOnHmd', false);
+assert.equal(dom.get('deskHeadingOptions').hidden, false);
+assert.equal(api.settings.mirrorFrame, true);
+await frame(20);
+assert.equal(sent().followHmd, true);
+key('KeyH');
+await frame(20);
+assert.equal(sent().followHmd, false);
+assert.equal(sent().attachToHmd, true);
+key('KeyH');
+await frame(20);
+assert.equal(sent().attachToHmd, false);
+assert.equal(dom.get('deskHeadingOptions').hidden, true);
+dom.get('btnCalibrate').click();
+key('KeyW');
+assert.equal(api.settings.centerCamX, 0);
+assert.equal(api.settings.refDistM, math.LENS_PRESETS.normal.refDist);
+// A source that already mirrors its pixels is independent of the display mirror.
+api.settings.spanLeft = 0.15;
+api.settings.spanRight = 0.18;
+change('chkSwapHands', true);
+assert.equal(api.settings.spanLeft, 0.18);
+assert.equal(api.settings.spanRight, 0.15);
+change('chkSwapHands', false);
+await frame(20);
+const stale = frame(20);
+change('chkSourceMirrored', true);
+const sentCount = () => events.filter(e => e[0] === 'sendHandFrame').length;
+const beforeMirror = sentCount();
+await stale;
+assert.equal(sentCount(), beforeMirror, 'Discard a result from before a source reflection');
+await frame(20);
+assert.equal(detectorRequests.at(-1).discontinuity, true);
+await frame(20);
+assert.equal(detectorRequests.at(-1).discontinuity, false);
+assert.equal(api.settings.sourceMirrored, true);
+assert.equal(api.settings.spanLeft, null);
+assert.equal(api.settings.spanRight, null);
+assert.equal(api.settings.mirrorFrame, true);
+dom.get('btnDeskSetup').click();
+await frame(20);
+assert.equal(api.settings.sourceMirrored, false);
+assert.equal(detectorRequests.at(-1).discontinuity, true, 'Desk setup removed source reflection');
+await frame(350);
+assert.equal(detectorRequests.at(-1).discontinuity, true, 'Camera resumed after a gap');
+select('rollLeft', '90');
+assert.equal(events.at(-1)[1].rollLeft, 90);
+assert.equal(api.settings.rollRight, 0);
+dom.get('zeroRollLeft').click();
+assert.equal(api.settings.rollLeft, 0);
+change('chkSwapHands', true);
+change('chkFlipPalm', true);
+select('rollRight', '-75');
+dom.get('btnDeskSetup').click();
+for (const [field, expected] of Object.entries({ cameraOnHmd: false, spaceMode: 'auto',
+  controlMode: 'hands', swapHands: false, flipPalm: false, rollLeft: 0, rollRight: 0,
+  cameraTiltDeg: 0, lensMode: 'normal', theme: 'forest', locale: 'en', cameraDeviceId: 'one' })) {
+  assert.equal(api.settings[field], expected, field);
+}
+result = sample(0.15, 0.63);
+await frame(20);
+dom.get('btnCalibrate').click();
+assert.ok(Math.abs(api.settings.centerCamX + 0.15) < 1e-7);
+dom.get('btnResetCenter').click();
+assert.equal(api.settings.centerCamX, 0);
+assert.equal(api.settings.refDistM, math.LENS_PRESETS.normal.refDist);
+console.log('TEST_CAMERA_CONTROLS_OK');
+// The pose preview must skip the second video copy and keep tracking active.
+dom.get('viewPose').click();
+const copies = cameraDraws;
+await frame(40);
+assert.equal(poseDraws, 1);
+assert.equal(cameraDraws - copies, 1);
+assert.equal(dom.get('chkMirror').disabled, true);
+assert.match(dom.get('leftReadout').textContent, /Left · \d+ cm/);
+assert.match(dom.get('rightReadout').textContent, /Right · —/);
+key('KeyV');
+await frame(40);
+assert.equal(poseDraws, 1);
+assert.equal(cameraDraws - copies, 3);
+assert.equal(dom.get('chkMirror').disabled, false);
+dom.get('minusRollLeft').click();
+dom.get('plusRollRight').click();
+assert.equal(api.settings.rollLeft, -90);
+assert.equal(api.settings.rollRight, 90);
+key('KeyG');
+assert.equal(dom.get('plusRollRight').disabled, true);
+key('KeyG');
+assert.equal(dom.get('plusRollRight').disabled, false);
+const leftHand = sample(0.15, 0.63), rightHand = sample(-0.25, 0.57);
+rightHand.handedness[0][0].categoryName = 'Right';
+const bothHands = Object.fromEntries(Object.keys(leftHand).map(k => [k, [...leftHand[k], ...rightHand[k]]]));
+dom.get('btnAutoCenter').click();
+assert.equal(dom.get('btnCalibrate').disabled, true);
+result = leftHand;
+for (let i = 0; i < 30; i++) await frame(40);
+assert.equal(api.settings.centerCamX, 0);
+assert.equal(dom.get('centerProgress').value, 0);
+result = bothHands;
+for (let i = 0; i < 12; i++) await frame(40);
+assert.ok(dom.get('centerProgress').value > 0.4);
+windowEvents.keydown({ key: 'Escape' });
+assert.equal(dom.get('centerProgress').hidden, true);
+assert.equal(api.settings.centerCamX, 0);
+dom.get('btnAutoCenter').click();
+for (let i = 0; i < 25; i++) await frame(40);
+assert.ok(Math.abs(api.settings.centerCamX - 0.05) < 1e-7);
+assert.ok(Math.abs(api.settings.refDistM - 0.60) < 1e-7);
+assert.ok(api.settings.spanLeft > 0.1 && api.settings.spanRight > 0.1);
+assert.equal(events.filter(e => e[0] === 'saveSettings').at(-1)[1].spanLeft, api.settings.spanLeft);
+assert.equal(dom.get('centerProgress').hidden, true);
+assert.equal(dom.get('btnCalibrate').disabled, false);
+select('languageSelect', 'ru');
+assert.match(dom.get('leftReadout').textContent, /Левая · \d+ см/);
+assert.match(dom.get('calibrationStatus').textContent, /установлен/);
+select('languageSelect', 'en');
+dom.get('btnAutoCenter').click();
+key('KeyW');
+assert.equal(dom.get('centerProgress').hidden, true, 'A new lens cancels the previous calibration');
+assert.equal(api.settings.spanLeft, null);
+assert.equal(api.settings.spanRight, null);
+const malformed = sample(0.15, 0.63);
+malformed.landmarks[0][8] = null;
+result = malformed;
+await frame(40);
+assert.ok(api.running());
+assert.match(dom.get('leftReadout').textContent, /—/);
+console.log('TEST_RENDERER_GUIDED_CENTER_OK');
 const goodCamera = mediaDevices.getUserMedia;
 mediaDevices.getUserMedia = async () => { throw new Error('Camera unavailable'); };
 await api.switchCameraTo('bad');
@@ -191,4 +413,12 @@ vrApi.loadSettings = async () => ({ settings: { locale: 'en', theme: 'unknown' }
 await api.loadPersistedSettings();
 assert.equal(api.settings.locale, 'en');
 assert.equal(api.settings.theme, 'system');
+vrApi.loadSettings = async () => ({ settings: { centerCamX: 0.15, mirrorFrame: false, cameraOnHmd: false, rollRight: 'bad', rollLeft: -270 } });
+await api.loadPersistedSettings();
+assert.equal(api.settings.centerCamX, -0.15);
+assert.equal(api.settings.rollRight, 0);
+assert.equal(api.settings.rollLeft, -180);
+vrApi.loadSettings = async () => ({ settings: { ...api.settings } });
+await api.loadPersistedSettings();
+assert.equal(api.settings.centerCamX, -0.15);
 console.log('TEST_RENDERER_OK');

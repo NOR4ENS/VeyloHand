@@ -7,8 +7,8 @@ self.onmessage = async ({ data }) => {
       detector = await openDetector();
       self.postMessage({ value: detector.delegate });
     } else {
-      const result = detector.detect(data.image, data.time);
-      self.postMessage({ value: {
+      const result = await detector.detect(data.image, data.time, data.discontinuity);
+      self.postMessage({ delegate: detector.delegate, value: {
         landmarks: result.landmarks,
         worldLandmarks: result.worldLandmarks,
         handedness: result.handedness || result.handednesses,
