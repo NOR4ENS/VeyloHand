@@ -1,4 +1,5 @@
-import { moveHeld, simulate, REST_Y, SIZE } from './cubePhysics.mjs';
+import { moveHeld, orient, simulate, REST_Y, SIZE } from './cubePhysics.mjs';
+import { cubeShape, IDENTITY, multiply, relative, rotationVector, turn } from './cubeRotation.mjs';
 export { FLOOR_Y } from './cubePhysics.mjs';
 
 export const MAX_CUBES = 12;
@@ -13,7 +14,7 @@ const slots = [
   [0.16, 0, -0.42], [0.31, -0.15, -0.28], [0.31, 0.22, -0.85],
   [0.31, -0.15, -0.70], [0.31, 0.22, -0.15], [0.46, -0.08, -0.56],
 ].flatMap(([x, y, z]) => [[-x, y, z], [x, y, z]]);
-// Spare slots for when cubes have been moved. One cube can block at most one of these.
+// Spare slots for when cubes have been moved.
 for (const z of [-0.42, -0.72, -0.12]) {
   for (const x of [-0.45, -0.15, 0.15, 0.45]) slots.push([x, 0.11, z]);
 }
@@ -42,29 +43,38 @@ function crossesCube(start, dx, dy, dz, cube) {
   return Math.hypot(x - t * dx, nearestY - t * dy, z - t * dz) <= CONTACT;
 }
 
-function hold(cube, who, time, offset) {
+const sample = (cube, time) => ({ time, center: [...cube.center], quat: cube.quat });
+
+function hold(cube, who, time, offset, wrist) {
   cube.heldBy = who;
   cube.velocity.fill(0);
+  cube.spin.fill(0);
   cube.near = false;
-  return { cube, offset, samples: [{ time, center: [...cube.center] }] };
+  return { cube, offset, wrist, start: cube.quat, samples: [sample(cube, time)] };
 }
 
-function move(cubes, { cube, samples }, target, time) {
-  if (time - samples.at(-1).time > 0.15) samples.length = 0;
-  moveHeld(cubes, cube, target, samples.length ? time - samples.at(-1).time : 0.15);
-  samples.push({ time, center: [...cube.center] });
+function move(cubes, { cube, samples }, target, time, quat) {
+  if (samples.length && time - samples.at(-1).time > 0.15) samples.length = 0;
+  // Reacquisition must not push a neighbour with the speed of a teleport.
+  moveHeld(cubes, cube, target, samples.length ? time - samples.at(-1).time : Infinity);
+  if (quat) orient(cubes, cube, quat);
+  samples.push(sample(cube, time));
   while (samples.length > 2 && (samples.length > 24 || time - samples[0].time > 0.10)) samples.shift();
 }
 
 function drop({ cube, samples }, time, throwing) {
   cube.heldBy = null;
+  if (!throwing || !samples.length) return;
   const elapsed = time - samples[0].time;
-  if (!throwing || elapsed <= 0 || time - samples.at(-1).time > 0.10) return;
+  if (elapsed <= 0 || time - samples.at(-1).time > 0.10) return;
   const delta = cube.center.map((v, i) => v - samples[0].center[i]);
   const distance = Math.hypot(...delta);
-  // Ignore sub-centimeter camera jitter. Limit speed if a pointer skipped frames.
-  if (distance < 0.01) return;
-  cube.velocity = delta.map(n => n / Math.max(elapsed, distance / 2.5, 1 / 60));
+  // Filter translation and rotation independently. A wrist can spin a cube
+  // in place without moving its center enough to count as a throw.
+  if (distance >= 0.01) cube.velocity = delta.map(n => n / Math.max(elapsed, distance / 2.5, 1 / 60));
+  const rotation = rotationVector(relative(cube.quat, samples[0].quat));
+  const angle = Math.hypot(...rotation);
+  if (angle > 0.12) cube.spin = rotation.map(n => n / Math.max(elapsed, angle / 12, 1 / 60));
 }
 
 // Only the preview owns these objects. Changing the viewing angle never changes their positions.
@@ -106,10 +116,13 @@ export class CubeScene {
     if (this.cubes.length >= MAX_CUBES) return null;
     // Let the next cube fall into its own column, even if the previous
     // one has already landed.
-    const slot = slots.find(([x, , z]) => this.cubes.every(({ center }) =>
-      Math.abs(x - center[0]) >= SIZE + 0.01 || Math.abs(z - center[2]) >= SIZE + 0.01));
+    const slot = slots.find(([x, , z]) => this.cubes.every(c => {
+      const { extent } = cubeShape(c);
+      return Math.abs(x - c.center[0]) >= SIZE/2 + extent[0] + 0.005 ||
+        Math.abs(z - c.center[2]) >= SIZE/2 + extent[2] + 0.005;
+    }));
     if (!slot) return null;
-    const cube = { id: this.#nextId++, center: [...slot], size: SIZE,
+    const cube = { id: this.#nextId++, center: [...slot], size: SIZE, quat: IDENTITY, spin: [0, 0, 0],
       color: colors[this.cubes.length % colors.length], heldBy: null, near: false, velocity: [0, 0, 0] };
     this.cubes.push(cube);
     this.moving = true;
@@ -121,6 +134,14 @@ export class CubeScene {
     this.cubes.length = 0;
     this.moving = false;
     this.#remainder = 0;
+  }
+
+  releaseHand(label) {
+    const grip = this.#holds.get(label);
+    if (!grip) return;
+    grip.cube.heldBy = null;
+    this.#holds.delete(label);
+    this.moving = true;
   }
 
   releaseAll() {
@@ -148,6 +169,14 @@ export class CubeScene {
     return true;
   }
 
+  rotateDrag(vector, time = now()) {
+    if (!this.#drag || !valid(vector)) return false;
+    const { cube } = this.#drag;
+    move(this.cubes, this.#drag, cube.center, time, multiply(turn(vector), cube.quat));
+    this.moving = true;
+    return true;
+  }
+
   endDrag(throwing = false, time = now()) {
     if (!this.#drag) return;
     drop(this.#drag, time, throwing);
@@ -162,10 +191,18 @@ export class CubeScene {
       const grip = this.#holds.get(label);
       const previous = this.#palms.get(label);
       this.#palms.delete(label);
+      if (hand?.heldPose) {
+        // No new grabs, swipes or throw history while the camera has no pose.
+        if (grip) grip.samples.length = 0;
+        continue;
+      }
       if (grip) {
         this.moving = true;
         if (hand?.closed) {
-          move(this.cubes, grip, hand.center.map((v, i) => v + grip.offset[i]), time);
+          // Rotate about the cube's center relative to the wrist at pickup.
+          // A grounded cube may sit well below the palm and mustn't orbit it.
+          const quat = hand.quat && grip.wrist && multiply(relative(hand.quat, grip.wrist), grip.start);
+          move(this.cubes, grip, hand.center.map((v, i) => v + grip.offset[i]), time, quat);
           continue;
         }
         drop(grip, time, !!hand);
@@ -200,7 +237,7 @@ export class CubeScene {
     pairs.sort((a, b) => a.distance - b.distance);
     for (const { hand, cube, offset } of pairs) {
       if (cube.heldBy || this.#holds.has(hand.label)) continue;
-      this.#holds.set(hand.label, hold(cube, hand.label, time, offset));
+      this.#holds.set(hand.label, hold(cube, hand.label, time, offset, hand.quat));
     }
     this.#highlight();
   }

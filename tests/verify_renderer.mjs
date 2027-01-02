@@ -461,10 +461,111 @@ for (const view of ['mirror', 'front', 'left', 'right', 'top', 'back']) {
 assert.equal(events.length, lastEvent, 'View and cube controls have no VMT or settings side effects');
 await frame(8);
 assert.deepEqual(cubes.map(c => c.heldBy), ['Left', 'Right']);
+// Camera frames keep arriving, but one fist leaves the picture. Its last
+// pose and grip must survive both the old 350 ms and 1.5 s cutoffs.
+const lastLeft = () => events.findLast(e => e[0] === 'sendHandFrame' && e[1].devIdx === 1)[1];
+const grasp = lastLeft();
+assert.ok(grasp.gripVal > 0.74);
+const lostAt = events.length;
+const frozenCube = [...cubes[0].center];
+Object.assign(left, { triggerClicked: true, btnAPressed: true, btnBPressed: true,
+  btnSysPressed: true, sysPinchStart: now / 1000, locoActive: true, joyX: 1 });
+result = rightHand;
+for (let i = 0; i < 90; i++) {
+  stick = i >= 5 && i < 15 ? 1 : 0;
+  await frame(40);
+  const held = lastLeft();
+  for (const k of ['pos', 'quat', 'curls', 'gripVal']) assert.deepEqual(held[k], grasp[k]);
+  assert.equal(held.triggerVal, 0);
+  for (const k of ['triggerClick', 'btnA', 'btnB', 'btnSys', 'joyClick']) assert.equal(held[k], false);
+  assert.equal(held.joyX, stick);
+  assert.deepEqual(cubes[0].center, frozenCube);
+  assert.deepEqual(cubes.map(c => c.heldBy), ['Left', 'Right']);
+}
+assert.equal(events.slice(lostAt).filter(e => ['disableHand','resetHand'].includes(e[0])).length, 0);
+assert.equal(left.samples.length, 0);
+assert.equal(left.sysPinchStart, null);
+assert.equal(dom.get('leftReadout').classList['is-visible'], false);
+assert.equal(dom.get('leftReadout').classList['is-held'], true);
+assert.match(dom.get('leftReadout').title, /Esc/);
+assert.ok(dom.get('rightReadout').classList['is-visible']);
+result = bothHands;
+await frame(40);
+assert.equal(dom.get('leftReadout').classList['is-held'], false);
+assert.equal(cubes[0].heldBy, 'Left');
+// Reappear elsewhere with an open hand. The release must happen at the
+// old pose after three real observations, without a throw across the gap.
+const resumed = lastLeft(), resumedCube = [...cubes[0].center];
+result = rightHand;
+for (let i = 0; i < 12; i++) await frame(40);
+const opened = sample(0.28, 0.51);
+const openWorld = opened.worldLandmarks[0];
+for (const i of [5, 9, 13, 17]) {
+  for (let j = 1; j <= 3; j++) openWorld[i + j] = { ...openWorld[i], y: openWorld[i].y - j * 0.025 };
+}
+result = Object.fromEntries(Object.keys(opened).map(k => [k, [...opened[k], ...rightHand[k]]]));
+for (let i = 0; i < 3; i++) {
+  await frame(40);
+  assert.deepEqual(lastLeft().pos, resumed.pos);
+  assert.deepEqual(lastLeft().quat, resumed.quat);
+  assert.deepEqual(cubes[0].center, resumedCube);
+  assert.equal(cubes[0].heldBy, i === 2 ? null : 'Left');
+  if (i !== 2) {
+    assert.equal(lastLeft().gripVal, resumed.gripVal);
+    assert.deepEqual(lastLeft().curls, resumed.curls);
+  }
+}
+assert.equal(lastLeft().gripVal, 0);
+assert.deepEqual(cubes[0].velocity, [0, 0, 0]);
+assert.deepEqual(cubes[0].spin, [0, 0, 0]);
+await frame(40);
+assert.notDeepEqual(lastLeft().pos, resumed.pos);
+result = rightHand;
+for (let i = 0; i < 12; i++) await frame(40);
+result = bothHands;
+await frame(40);
+await frame(40);
+assert.equal(cubes[0].heldBy, 'Left');
+result = { landmarks: [] };
+await frame(40);
+await frame(400);
+assert.ok(api.trackers.Right.gripClicked && left.gripClicked);
+assert.deepEqual(cubes.map(c => c.heldBy), ['Left', 'Right']);
+dom.get('btnCalibrate').click();
+assert.equal(dom.get('calibrationStatus').dataset.i18n, 'noHands');
+result = rightHand;
+await frame(40);
+stick = 1;
+windowEvents.keydown({ key: 'Escape' });
+assert.equal(events.at(-1)[0], 'sendHandFrame');
+assert.equal(lastLeft().gripVal, 0);
+assert.equal(lastLeft().joyX, 1, 'Releasing a grip must not interrupt the gamepad');
+assert.deepEqual(cubes.map(c => c.heldBy), [null, 'Right']);
+stick = 0;
+await frame(40);
+assert.deepEqual(cubes.map(c => c.heldBy), [null, 'Right']);
+assert.equal(lastLeft().gripVal, 0);
+assert.equal(dom.get('leftReadout').classList['is-held'], false);
+result = { landmarks: [] };
+await frame(40);
+assert.equal(dom.get('rightReadout').classList['is-held'], true);
 change('chkGesturesEnabled', false);
+assert.equal(dom.get('rightReadout').classList['is-held'], false);
+assert.equal(api.trackers.Right.gripClicked, false);
 assert.ok(cubes.every(c => !c.heldBy));
 assert.doesNotMatch(dom.get('sceneHint').textContent, /кулак/);
 change('chkGesturesEnabled', true);
+await frame(40);
+assert.equal(sent().gripVal, 0, 'Enabling gestures cannot restore an old grip');
+result = bothHands;
+await frame(40);
+await frame(40);
+result = { landmarks: [] };
+await frame(40);
+assert.ok(left.gripClicked);
+await frame(1550);
+assert.ok(!left.activeInVr && !left.gripClicked, 'A stalled camera still clears all grips');
+console.log('TEST_OFFSCREEN_GRIP_OK');
 change('chkPreview', false);
 assert.ok(dom.get('sceneTools').hidden);
 change('chkPreview', true);

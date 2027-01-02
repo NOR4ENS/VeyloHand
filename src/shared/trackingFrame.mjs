@@ -1,4 +1,5 @@
 import { cameraToVr, controllerPosition, playerX, stabilizePalm, validPalmSpan } from './cameraPose.mjs';
+import { stabilizeAim } from './aimStability.mjs';
 import {
   LEFT_DEVICE_IDX, RIGHT_DEVICE_IDX, VMT_ENABLE_LEFT_KNUCKLES, VMT_ENABLE_RIGHT_KNUCKLES,
   LENS_PRESETS, HandTrackerState, clamp, compute3dFingerCurls, computePinchStrength,
@@ -20,14 +21,23 @@ export function createTrackers() {
 }
 
 export function markMissing(hand) {
-  // Release buttons and their debounce state together, retaining the last visible fingers briefly.
+  // Preserve only a confirmed grasp. A single closing frame cannot latch a
+  // controller, and a disappearing hand must never keep firing or walking.
   const curls = hand.lastCurls;
+  const grip = hand.gripClicked ? hand.lastGripVal : 0;
   hand.resetInputs();
   hand.lastCurls = curls;
+  hand.lastGripVal = grip;
+  hand.gripClicked = grip > 0;
+  hand.resumingGrip = hand.gripClicked;
   hand.pinchFilter.reset();
   hand.curlFilter.reset();
   hand.samples.length = 0;
   hand.missing = true;
+}
+
+export function holdingOffscreen(hand) {
+  return hand.missing && hand.gripClicked;
 }
 
 // Same measurements, hand assignment, filtering, controller pose and gestures
@@ -59,10 +69,10 @@ export function trackHands(result, trackers, settings, nowSec, aspectHOverW, att
       playerX(0.25 * (lm[0].x + lm[5].x + lm[9].x + lm[17].x), settings.cameraOnHmd),
       0.25 * (lm[0].y + lm[5].y + lm[9].y + lm[17].y),
     ];
-    rawDetections.push({ index: i, rawLabel, uv, score: handednessList[i]?.[0]?.score });
+    rawDetections.push({ index: i, rawLabel, uv, lm, score: handednessList[i]?.[0]?.score });
   }
 
-  const assigned = assignHandDetections(rawDetections, trackers, nowSec, settings.swapHands);
+  const assigned = assignHandDetections(rawDetections, trackers, nowSec, settings.swapHands, aspectHOverW);
   const seenLabels = new Set();
 
   for (const { index: i, label, uv: curUv } of assigned) {
@@ -98,11 +108,8 @@ export function trackHands(result, trackers, settings, nowSec, aspectHOverW, att
     hand.samples.push({ time: nowSec, camX: pose.camX, camY: pose.camY, distM: pose.distM, palmSpan: pose.palmSpan });
     if (hand.samples.length > 15) hand.samples.shift();
     const measured = stabilizePalm(pose, reference);
-    const smoothPos = hand.filterPosition(cameraToVr(measured, settings, lensCfg, attachToHmd), nowSec);
-    const smoothQuat = hand.quatFilter.filter(pose.quat, nowSec);
-
-    const posePos = controllerPosition(smoothPos, smoothQuat, label, settings.controlMode);
-    hand.reachCm = Math.round(-100 * smoothPos[2]);
+    let smoothPos = hand.filterPosition(cameraToVr(measured, settings, lensCfg, attachToHmd), nowSec);
+    let smoothQuat = hand.quatFilter.filter(pose.quat, nowSec);
 
     const rawCurls = compute3dFingerCurls(worldPts);
     if (recovered) {
@@ -154,9 +161,35 @@ export function trackHands(result, trackers, settings, nowSec, aspectHOverW, att
       }
     );
 
-    hand.lastPos = posePos;
+    // VMT consumes analog grip directly. Debounce its release along with
+    // gripClicked so one uncertain frame at the image edge cannot drop an item.
+    if (hand.gripClicked && hand.gripOffFrames > 0) {
+      gestures.gripVal = hand.lastGripVal;
+      // Skeleton consumers also see the fingers that define the grip.
+      for (let i = 2; i <= 4; i++) curls[i] = hand.lastCurls[i];
+    }
+    hand.lastGripVal = hand.gripClicked ? gestures.gripVal : 0;
+
+    ({ pos: smoothPos, quat: smoothQuat } = stabilizeAim(hand, smoothPos, smoothQuat, nowSec, {
+      enabled: settings.gesturesEnabled && !loco.active, mode: settings.controlMode,
+      trigger: gestures.triggerVal, grip: gestures.gripVal, indexCurl: rawCurls[1],
+      indexPinch: rawPinches[0], imgPts, aspect: aspectHOverW,
+    }));
+    // If the hand returns already open, release at the frozen position.
+    // Moving through the gap during the three release frames looks like a throw.
+    if (hand.resumingGrip) {
+      if (hand.gripOffFrames || !hand.gripClicked) {
+        smoothPos = hand.lastPalmPos;
+        smoothQuat = hand.lastQuat;
+        hand.aimState = null;
+      }
+      hand.resumingGrip = hand.gripOffFrames > 0;
+    }
+    hand.lastPalmPos = smoothPos;
+    hand.reachCm = Math.round(-100 * smoothPos[2]);
+    hand.lastPos = controllerPosition(smoothPos, smoothQuat, label, settings.controlMode);
     hand.lastQuat = smoothQuat;
-    hand.lastCurls = curls;
+    if (!hand.resumingGrip) hand.lastCurls = curls;
     hands.push({ hand, imgPts, smoothPos, gestures, loco });
   }
   return hands;

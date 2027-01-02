@@ -8,7 +8,7 @@ import {
   LENS_PRESETS,
   recoverOpenPalm,
 } from '../src/shared/handMath.mjs';
-import { createTrackers, trackHands } from '../src/shared/trackingFrame.mjs';
+import { createTrackers, markMissing, trackHands } from '../src/shared/trackingFrame.mjs';
 
 function stepResponse(hz, level, axis) {
   const hand = new HandTrackerState('Right', 2, 6);
@@ -144,6 +144,53 @@ for (const swap of [false, true]) {
 }
 console.log('TEST_OCCLUSION_RECOVERY_OK');
 
+for (const label of ['Left', 'Right']) {
+  const trackers = createTrackers();
+  const frozen = trackers[label], active = trackers[label === 'Left' ? 'Right' : 'Left'];
+  Object.assign(frozen, { lastSeenTime: 1, lastUv: [0.2, 0.5], gripClicked: true, lastGripVal: 1 });
+  markMissing(frozen);
+  Object.assign(active, { lastSeenTime: 1, lastUv: [0.7, 0.5] });
+  const detection = { rawLabel: label, score: 0.99, uv: [0.7, 0.5] };
+  for (let i = 1; i <= 90; i++) {
+    const now = 1 + i / 30;
+    detection.uv[0] -= 0.003;
+    assert.equal(assignHandDetections([detection], trackers, now)[0].label, active.label);
+    Object.assign(active, { lastSeenTime: now, lastUv: detection.uv.slice() });
+  }
+  markMissing(active);
+  assert.equal(assignHandDetections([detection], trackers, 4.05)[0].label, frozen.label);
+}
+console.log('TEST_OFFSCREEN_GRIP_IDENTITY_OK');
+
+// A second, smaller fit over the same palm used to bring the idle controller
+// back with its palm normal reversed, even seconds after it had left the frame.
+for (const aspect of [9 / 16, 1]) for (const swap of [false, true]) {
+  const trackers = createTrackers();
+  const detection = (scale, score, sign = 1) => {
+    const lm = Array.from({ length: 21 }, () => ({ x: 0.45, y: 0.4 }));
+    lm[0].y += 0.075 * scale / aspect;
+    for (const i of [5, 9, 13, 17]) {
+      lm[i].x += (i - 11) * scale * 0.006 * sign;
+      lm[i].y -= 0.025 * scale / aspect;
+    }
+    return { lm, uv: [0.45, 0.4], rawLabel: 'Left', score };
+  };
+  const good = detection(1, 0.98), copy = detection(0.67, 0.78);
+  const match = (a, b) => assignHandDetections([a, b], trackers, 1, swap, aspect);
+  for (const [a, b] of [[copy, good], [good, copy]]) {
+    const result = match(a, b);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].lm, good.lm);
+  }
+  assert.equal(match(good, detection(1, 0.98, -1)).length, 2, 'Opposite knuckle order');
+  assert.equal(match(good, { ...copy, rawLabel: 'Right' }).length, 2, 'Distinct labels');
+  trackers.Left.lastSeenTime = trackers.Right.lastSeenTime = 0.99;
+  trackers.Left.lastUv = [0.42, 0.4];
+  trackers.Right.lastUv = [0.46, 0.4];
+  assert.equal(match(good, copy).length, 2, 'Two established hands crossing');
+}
+console.log('TEST_DUPLICATE_PALM_RECOVERY_OK');
+
 // A visible open hand can have a shrunken or reversed world fit. Project
 // the same slightly tilted hand into a widescreen image independently.
 for (const label of ['Left', 'Right']) {
@@ -207,6 +254,28 @@ for (const label of ['Left', 'Right']) {
   // A real bend in even one finger, or a nearly edge-on palm, rules out recovery.
   assert.equal(observe(indexBent, reversed).triggerClicked, true);
   assert.equal(observe(fist, collapsed).gripClicked, true);
+  // The wrist uses only the five palm landmarks. A bent index, closed fist
+  // or off-image fingertip can still provide an unambiguous palm side.
+  for (const bent of [indexBent, fist]) for (const sign of [-1, 1]) {
+    const actual = bent.map(([x, y, z]) => [sign * x, y, sign * z]);
+    const reversedFit = actual.map(([x, y, z]) => [-x, y, z]);
+    const expected = observe(actual, actual);
+    const observed = observe(actual, reversedFit);
+    const sameWrist = h => Math.abs(h.lastQuat.reduce((sum, v, i) => sum + v * expected.lastQuat[i], 0)) > 0.9999;
+    assert.ok(sameWrist(observed), 'Reversed wrist fit');
+    assert.deepEqual(observed.lastCurls, expected.lastCurls);
+    assert.equal(observed.triggerClicked, expected.triggerClicked);
+    assert.equal(observed.gripClicked, expected.gripClicked);
+    const croppedTips = actual.slice();
+    croppedTips[8] = [0, -1, 0];
+    assert.ok(sameWrist(observe(croppedTips, reversedFit)));
+    const narrowFit = actual.map(([x, y, z]) => [0.1 * x, y, z]);
+    assert.ok(sameWrist(observe(actual, narrowFit)), 'Collapsed knuckles');
+    // A spurious index/pinky swap in the image must not overrule the fit.
+    const unordered = actual.slice();
+    [unordered[5], unordered[17]] = [unordered[17], unordered[5]];
+    assert.ok(sameWrist(observe(unordered, actual)), 'Unreliable knuckle order');
+  }
   const edge = open.map(([x, y]) => [x * 0.1, y, x]);
   assert.equal(recoverOpenPalm(project(edge), reversed, aspect, span), null);
   const cropped = image.map(([x, y, z]) => [x, y - (image[12][1] + 0.01), z]);

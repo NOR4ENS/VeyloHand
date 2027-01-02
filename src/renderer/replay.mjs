@@ -1,6 +1,6 @@
 import { openDetector, openWorkerDetector } from './detector.mjs';
 import { drawPoseView } from './poseView.mjs';
-import { createTrackers, markMissing, trackHands } from '../shared/trackingFrame.mjs';
+import { createTrackers, holdingOffscreen, markMissing, trackHands } from '../shared/trackingFrame.mjs';
 import { calibratedCenter, defaultCenter } from '../shared/cameraPose.mjs';
 
 export function videoTime(seconds) {
@@ -57,6 +57,12 @@ export class ReplayTracking {
     return this.hands;
   }
 
+  // Only the virtual view gets a frozen hand. The video overlay and center
+  // calculation still use actual detections from this frame.
+  get poses() {
+    return [...this.hands.map(({ hand }) => hand), ...Object.values(this.trackers).filter(holdingOffscreen)];
+  }
+
   center() {
     if (!this.hands.length) return false;
     const samples = this.hands.map(({ hand }) =>
@@ -85,11 +91,14 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
   const sourceCtx = source.getContext('2d', { alpha: false });
   const poseCtx = pose.getContext('2d', { alpha: false });
 
-  function updateReadouts(hands = []) {
+  function updateReadouts(tracking) {
     for (const [side, marker] of readouts) {
-      const visible = hands.some(({ hand }) => hand.label === side);
+      const visible = !!tracking?.hands.some(({ hand }) => hand.label === side);
+      const held = !!tracking && holdingOffscreen(tracking.trackers[side]);
       marker.classList.toggle('is-visible', visible);
-      marker.title = t(visible ? 'handTracked' : 'handNotTracked');
+      marker.classList.toggle('is-held', held);
+      write(marker, held ? (side === 'Left' ? 'leftHeld' : 'rightHeld') : (side === 'Left' ? 'leftHand' : 'rightHand'));
+      marker.title = t(held ? 'clipHeld' : visible ? 'handTracked' : 'handNotTracked');
     }
   }
 
@@ -205,7 +214,7 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
 
     // Change the angle without rerunning the tracker or advancing the video.
     function paintPose() {
-      drawPoseView(poseCtx, tracking.hands.map(h => h.hand), tracking.settings.controlMode,
+      drawPoseView(poseCtx, tracking.poses, tracking.settings.controlMode,
         attachToHmd, colors, t, view.value, [], style.value);
     }
     style.onchange = () => {
@@ -232,7 +241,7 @@ export function initReplay({ document, t, write, begin, drawHandOverlay }) {
           gestures.palmConfident, source.width, source.height, s);
       }
       paintPose();
-      updateReadouts(hands);
+      updateReadouts(tracking);
       center.disabled = !hands.length;
       seek.value = String(last.time);
       clock.textContent = videoTime(last.time) + ' / ' + videoTime(video.duration);

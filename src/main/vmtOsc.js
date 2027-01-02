@@ -445,7 +445,11 @@ class VmtOscBridge {
         followHmd,
       }, true);
     }
-    if (now - (this.lastZeroButtonsMs[devIdx] || 0) >= 2000) this.sendZeroControls(devIdx);
+    // Only a placeholder lacks an input stream. A slow camera can leave a
+    // real pose older than 250 ms while a fist is still holding an object.
+    if (this.lastPose[devIdx]?.placeholder && now - (this.lastZeroButtonsMs[devIdx] || 0) >= 2000) {
+      this.sendZeroControls(devIdx);
+    }
   }
 
   // Standalone gamepad messages arrive before the camera has seen a hand.

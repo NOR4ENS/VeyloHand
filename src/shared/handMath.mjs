@@ -399,6 +399,10 @@ export class HandTrackerState {
     this.lastPos = [0.0, 1.0, -0.4];
     this.lastQuat = [0.0, 0.0, 0.0, 1.0];
     this.lastCurls = [0.0, 0.0, 0.0, 0.0, 0.0];
+    this.lastGripVal = 0;
+    this.resumingGrip = false;
+    this.lastPalmPos = null;
+    this.aimState = null;
     this.lastUv = null;
     this.labelConflictSince = null;
 
@@ -499,6 +503,7 @@ export class HandTrackerState {
   }
 
   resetPose() {
+    this.aimState = null;
     this.xyFilter.reset();
     this.zFilter.reset();
     this.lastMeasurement = null;
@@ -511,6 +516,9 @@ export class HandTrackerState {
   }
 
   resetInputs() {
+    this.aimState = null;
+    this.lastGripVal = 0;
+    this.resumingGrip = false;
     this.lastCurls = [0.0, 0.0, 0.0, 0.0, 0.0];
     this.triggerClicked = false;
     this.trigOnFrames = 0;
@@ -592,23 +600,29 @@ function palmSpan(points) {
   return Math.sqrt(sum);
 }
 
-// The world fit can collapse or reverse the knuckle order when the back
-// of an open hand faces the lens. Image landmarks have an independent
-// relative depth, in units of image width. Use them only when the full
-// palm and four extended fingers corroborate one another.
-export function recoverOpenPalm(img, world, aspect, referenceSpan) {
-  const axis = vSub(knuckleCenter(world), world[0]);
-  const across = vSub(world[17], world[5]);
+// Image Z is in units of image width. A small signed area is ambiguous
+// (edge-on, foreshortened or skewed), so never infer the side from it.
+function projectedPalm(img, aspect) {
   const imgAxis = vSub(knuckleCenter(img), img[0]);
   const imgAcross = vSub(img[17], img[5]);
   imgAxis[1] *= aspect;
   imgAcross[1] *= aspect;
   const normal = vCross(imgAcross, imgAxis);
-  const reversed = normal[2] * vCross(across, axis)[2] < 0;
   const length = Math.hypot(imgAxis[0], imgAxis[1]);
   const width = Math.hypot(imgAcross[0], imgAcross[1]);
   if (length < 1e-5 || width < 0.45 * length || width > 1.25 * length ||
       Math.abs(normal[2]) < 0.8 * Math.max(vNorm(normal), width * length)) return null;
+  return { area: normal[2], length };
+}
+
+// Recovering finger bends and depth requires a fully visible, open hand.
+export function recoverOpenPalm(img, world, aspect, referenceSpan) {
+  const projected = projectedPalm(img, aspect);
+  if (!projected) return null;
+  const { length, area } = projected;
+  const axis = vSub(knuckleCenter(world), world[0]);
+  const across = vSub(world[17], world[5]);
+  const reversed = area * vCross(across, axis)[2] < 0;
 
   // A small hand with normal proportions is still a valid fit. Fade in
   // the correction as both span and relative width shrink, so noisy
@@ -644,6 +658,33 @@ export function recoverOpenPalm(img, world, aspect, referenceSpan) {
     return fit.map((v, j) => v + weight * (target[j] - v));
   });
   return { points: corrected, curls, weight };
+}
+
+// A closed fist, a trigger pull or cropped fingertips must not disable the
+// wrist check. Verify the winding of all four visible knuckles independently
+// of the tips. Only the rotation uses these points, never curls or scale.
+function rotationPalm(img, world, aspect) {
+  if (!img[13]) return world;
+  const axis = vSub(knuckleCenter(world), world[0]);
+  const across = vSub(world[17], world[5]);
+  const area = vCross(across, axis)[2];
+  const projected = projectedPalm(img, aspect);
+  if (!projected || (area * projected.area > 0 && vNorm(across) > 0.30 * vNorm(axis))) return world;
+  // Perspective can reverse the apparent order near a grazing angle.
+  if (Math.hypot(axis[0], axis[1]) < 0.5 * vNorm(axis)) return world;
+  const points = {};
+  for (const i of [0, 5, 9, 13, 17]) {
+    const [x, y, z] = img[i];
+    if (x < 0 || x > 1 || y < 0 || y > 1) return world;
+    points[i] = [x, y * aspect, z];
+  }
+  const row = vSub(points[17], points[5]);
+  const widthSq = row[0] ** 2 + row[1] ** 2;
+  for (const i of [5, 9, 13]) {
+    const [dx, dy] = vSub(points[i + 4], points[i]);
+    if (dx * row[0] + dy * row[1] < 0.08 * widthSq) return world;
+  }
+  return points;
 }
 
 // When the fingers point along the lens, the wrist can overlap the MCPs.
@@ -764,10 +805,11 @@ export function compute6DofPose(
 
   const rotZScale = 0.85;
   const zSign = cameraOnHmd ? -1.0 : 1.0;
+  const rotation = rotationPalm(imgPts, palm.points, aspectHOverW);
   const ovrIdx = [0, 5, 9, 13, 17];
   const ovrPts = {};
   for (const idx of ovrIdx) {
-    const p = palm.points[idx];
+    const p = rotation[idx];
     let pt = [p[0], -p[1], p[2] * zSign * rotZScale];
     if (Math.abs(cameraTiltDeg) > 1e-3) {
       pt = rotateVecX(pt, -cameraTiltDeg);
@@ -840,17 +882,29 @@ export function resolveHandLabel(rawCategoryName, mirrorFrame, swapHands = false
   return label;
 }
 
-export function assignHandDetections(detections, trackers, nowSec, swapHands = false) {
-  // A blurred or occluded hand can yield two copies of the other palm.
-  // Only suppress a copy if two distinct, recent tracks rule out a crossing.
+// After one hand leaves the frame the detector can fit two differently
+// sized copies to the same palm. Compare corresponding joints in units
+// of palm length. Close centers alone also occur during real crossings.
+function samePalm(a, b, aspect) {
+  if (!a.lm || !b.lm || a.rawLabel !== b.rawLabel) return false;
+  const distance = (p, q) => Math.hypot(p.x - q.x, (p.y - q.y) * aspect);
+  const length = Math.max(distance(a.lm[0], a.lm[9]), distance(b.lm[0], b.lm[9]));
+  if (length < 1e-5 || Math.hypot(a.uv[0] - b.uv[0], (a.uv[1] - b.uv[1]) * aspect) > 0.10 * length) return false;
+  let error = 0;
+  for (const i of [0, 5, 9, 13, 17]) error += distance(a.lm[i], b.lm[i]) ** 2;
+  return error < 5 * (0.20 * length) ** 2;
+}
+
+export function assignHandDetections(detections, trackers, nowSec, swapHands = false, aspect = 1) {
   if (!Array.isArray(detections)) detections = [];
   if (detections.length === 2) {
     const [a, b] = detections;
     const left = trackers?.Left, right = trackers?.Right;
-    if (uvDist(a.uv, b.uv) < 0.06 &&
-        left?.lastUv && right?.lastUv &&
-        nowSec - left.lastSeenTime < 0.4 && nowSec - right.lastSeenTime < 0.4 &&
-        uvDist(left.lastUv, right.lastUv) > 0.25) {
+    const bothRecent = left?.lastUv && right?.lastUv &&
+      nowSec - left.lastSeenTime < 0.4 && nowSec - right.lastSeenTime < 0.4;
+    if (!bothRecent && samePalm(a, b, aspect)) {
+      detections = [b.score > a.score ? b : a];
+    } else if (bothRecent && uvDist(a.uv, b.uv) < 0.06 && uvDist(left.lastUv, right.lastUv) > 0.25) {
       const dl = Math.max(uvDist(a.uv, left.lastUv), uvDist(b.uv, left.lastUv));
       const dr = Math.max(uvDist(a.uv, right.lastUv), uvDist(b.uv, right.lastUv));
       if (Math.min(dl, dr) < 0.10 && Math.max(dl, dr) > 0.25) {
@@ -873,6 +927,16 @@ export function assignHandDetections(detections, trackers, nowSec, swapHands = f
     const cand = trackers && trackers[label];
     const prev = trackers && trackers[other];
     if (cand) cand.labelConflictSince = null;
+    // A sustained mislabel on the surviving hand must not open the other
+    // controller's frozen grip. Once the visible track breaks, accept the
+    // returning hand's own label immediately, even if it comes back open.
+    if (cand?.missing && cand.gripClicked && prev) {
+      prev.labelConflictSince = null;
+      if (prev.missing) return [{ ...d, label }];
+      if (nowSec - prev.lastSeenTime < 0.20 && uvDist(d.uv, prev.lastUv) < 0.12) {
+        return [{ ...d, label: other }];
+      }
+    }
     // Two hands → one. Do not move the missing controller onto the surviving
     // palm because of a transient label error. That would give both trackers
     // the same lastUv and could swap them for the rest of the session.

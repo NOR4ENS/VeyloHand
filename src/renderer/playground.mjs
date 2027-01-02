@@ -99,16 +99,21 @@ export function initPlayground({ document, canvas, write, redraw }) {
   });
 
   const inside = ([x, y]) => x >= 0 && x <= canvas.width && y >= 0 && y <= canvas.height;
+  canvas.addEventListener('contextmenu', event => {
+    if (active && scene.cubes.length) event.preventDefault();
+  });
   canvas.addEventListener('pointerdown', event => {
-    if (!active || drag || event.button !== 0) return;
+    const rotate = event.button === 2;
+    if (!active || drag || (!rotate && event.button !== 0)) return;
     const pixel = canvasPixel(canvas, event);
     if (!inside(pixel)) return;
     const cube = camera.pick(pixel, scene.cubes);
+    if (rotate && !cube) return;
     if (cube && !scene.beginDrag(cube)) return;
     const origin = cube ? camera.project(cube.center) : pixel;
     // Keep one drag plane. Clamping a cube at the bounds must not move the
     // plane on the next pointer event, or a stationary pointer changes depth.
-    drag = { id: event.pointerId, cube, start: pixel, yaw: camera.yaw, pitch: camera.pitch,
+    drag = { id: event.pointerId, cube, rotate, start: pixel, yaw: camera.yaw, pitch: camera.pitch,
       mirror: camera.mirror,
       depth: cube && camera.depth(cube.center),
       offset: origin.map((v, i) => v - pixel[i]) };
@@ -126,7 +131,16 @@ export function initPlayground({ document, canvas, write, redraw }) {
       return;
     }
     if (event.pointerId !== drag.id) return;
-    if (drag.cube) {
+    if (drag.rotate) {
+      // The screen basis is reflected in Mirror view, so reverse the axial
+      // vector there to keep the near face moving with the pointer.
+      const [dx, dy] = pixel.map((n, i) => (n - drag.start[i]) * (camera.mirror ? -0.012 : 0.012));
+      drag.start = pixel;
+      scene.rotateDrag(camera.toward.map((n, i) => event.shiftKey ? -dx * n
+        : dx * camera.up[i] + dy * camera.right[i]));
+      animate();
+      redraw();
+    } else if (drag.cube) {
       const target = pixel.map((n, i) => n + drag.offset[i]);
       scene.moveDrag(camera.unproject(target, drag.depth));
       animate();
@@ -140,7 +154,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(type, event => {
       if (drag?.id !== event.pointerId) return;
-      endDrag(type === 'pointerup');
+      endDrag(type === 'pointerup' && !drag.rotate);
       redraw();
     });
   }
@@ -151,7 +165,7 @@ export function initPlayground({ document, canvas, write, redraw }) {
     if (!cube || (!drag && !scene.beginDrag(cube))) return;
     event.preventDefault();
     const step = event.deltaMode === 0 ? clamp(event.deltaY / 100, -2, 2) : Math.sign(event.deltaY);
-    const d = camera.depth(cube.center) - step * 0.045;
+    const d = camera.depth(cube.center) + step * 0.045;
     scene.moveDrag(camera.unproject(camera.project(cube.center), d));
     if (drag) drag.depth = camera.depth(cube.center);
     else scene.endDrag();
@@ -162,12 +176,16 @@ export function initPlayground({ document, canvas, write, redraw }) {
   function update(hands, attached) {
     if (!active || !scene.cubes.length || !canGrab) return;
     const base = attached ? -0.18 : 1.15;
-    scene.update(hands.map(({ hand, smoothPos: [x, y, z] }) => ({
-      label: hand.label, center: [x, y - base, z],
+    scene.update(hands.map(({ hand, smoothPos: [x, y, z], heldPose }) => ({
+      label: hand.label, center: [x, y - base, z], quat: hand.lastQuat, heldPose,
       closed: hand.gripClicked, closing: hand.gripOnFrames > 0,
     })));
     animate();
   }
-  return { sync, update, release, painted, setDefaultView,
+  function releaseHand(label) {
+    scene.releaseHand(label);
+    animate();
+  }
+  return { sync, update, release, releaseHand, painted, setDefaultView,
     get view() { return view; }, get cubes() { return scene.cubes; } };
 }

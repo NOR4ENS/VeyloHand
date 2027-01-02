@@ -62,6 +62,23 @@ for (const attach of [false, true]) {
   assert.notEqual(review.trackers.Right, hand);
 }
 
+// A continuous recording shows a lost grip in the VR preview only. A seek
+// starts with fresh hands even if the last frame before it had a closed fist.
+{
+  const replay = new ReplayTracking(settings, false);
+  assert.deepEqual(replay.poses, []);
+  replay.process(sample(0.60), 0, aspect);
+  const [{ hand }] = replay.process(sample(0.60), 0.04, aspect);
+  assert.ok(hand.gripClicked);
+  for (let i = 2; i < 60; i++) {
+    assert.deepEqual(replay.process({ landmarks: [] }, i / 25, aspect), []);
+    assert.deepEqual(replay.poses, [hand]);
+    assert.equal(replay.center(), false);
+  }
+  replay.process({ landmarks: [] }, 0, aspect);
+  assert.deepEqual(replay.poses, []);
+}
+
 // Synthetic hand model shrinks by 15% while the projected image stays fixed.
 const plain = new ReplayTracking(settings, true);
 const [initial] = plain.process(sample(0.6), 0, aspect);

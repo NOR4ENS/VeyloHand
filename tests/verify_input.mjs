@@ -98,6 +98,23 @@ let now = 10000;
 try {
   Date.now = () => now;
   const { bridge, sent } = captureBridge();
+  bridge.sendHandFrame({ ...frame, gripVal: 0.96, attachToHmd: true, followHmd: true });
+  bridge.setExternalJoystick(1, { active: true, y: 1 });
+  sent.length = 0;
+  now += 400;
+  bridge.sendKeepaliveForActiveJoysticks(true, true);
+  assert.ok(sent.some(p => p.address === '/VMT/Follow/Driver'));
+  assert.ok(!sent.some(p => p.address === '/VMT/Input/Trigger'), 'A keyboard keepalive must not release a real grip');
+  bridge.parkAllHands();
+  assert.deepEqual(sent.filter(p => p.address === '/VMT/Input/Trigger' && p.args[0] === 1 &&
+    [1, 2].includes(p.args[1])).map(p => p.args[3]), [0, 0]);
+  bridge.stop();
+} finally {
+  Date.now = clock;
+}
+try {
+  Date.now = () => now;
+  const { bridge, sent } = captureBridge();
   bridge.sendHandFrame(frame);
   assert.equal(sent.length, 21);
   sent.length = 0;

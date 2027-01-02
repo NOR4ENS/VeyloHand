@@ -1,8 +1,9 @@
+import { cubeShape, dot } from './cubeRotation.mjs';
+
 // Coordinates are in meters relative to the calibrated palm height.
 // The player faces -Z. The camera orbits the workspace, never the tracker.
 const focus = [0, 0.025, -0.49];
 const distance = 2.8;
-const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
 const side = Math.PI / 2;
 export const views = {
   // Front camera reflected horizontally. A desk user sees their own left
@@ -45,13 +46,15 @@ export function createCamera(view = 'back') {
     let chosen = null, nearest = Infinity;
     for (const cube of cubes) {
       let enter = 0, exit = Infinity;
-      for (let i = 0; i < 3; i++) {
-        const delta = cube.center[i] - eye[i], radius = cube.size / 2;
-        if (Math.abs(ray[i]) < 1e-9) {
+      const offset = cube.center.map((v, i) => v - eye[i]);
+      for (const normal of cubeShape(cube).axes) {
+        const delta = dot(offset, normal), radius = cube.size / 2;
+        const direction = dot(ray, normal);
+        if (Math.abs(direction) < 1e-9) {
           if (Math.abs(delta) > radius) { exit = -1; break; }
           continue;
         }
-        const a = (delta - radius) / ray[i], b = (delta + radius) / ray[i];
+        const a = (delta - radius) / direction, b = (delta + radius) / direction;
         enter = Math.max(enter, Math.min(a, b));
         exit = Math.min(exit, Math.max(a, b));
       }
@@ -59,7 +62,7 @@ export function createCamera(view = 'back') {
     }
     return chosen;
   }
-  return { yaw, pitch, mirror, eye, depth, project, unproject, pick };
+  return { yaw, pitch, mirror, eye, right, up, toward, depth, project, unproject, pick };
 }
 
 // object-fit: contain can letterbox either dimension. Keep its margins out of hit testing.

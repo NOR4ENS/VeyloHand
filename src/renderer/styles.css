@@ -255,6 +255,12 @@ button, input, select, summary { transition: background-color .14s, color .14s, 
 .hand-readout.is-visible::before {
   background: var(--marker); box-shadow: 0 0 0 3px color-mix(in srgb, var(--marker) 14%, transparent);
 }
+.hand-readout.is-held { color: var(--ink); }
+.hand-readout.is-held::before {
+  border: 2px solid var(--marker);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--marker) 18%, var(--field));
+}
 .scene-tools:not([hidden]), .scene-tools label, .clip-title {
   display: flex;
   align-items: center;

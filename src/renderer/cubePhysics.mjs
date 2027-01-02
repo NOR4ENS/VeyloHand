@@ -1,35 +1,82 @@
-// Units are meters and seconds. Each preview box stays axis-aligned, so the
-// visible faces, pointer hits and physical contacts use exactly the same shape.
+import { clamp } from '../shared/handMath.mjs';
+import { cross, cubeShape, dot, multiply, turn } from './cubeRotation.mjs';
+
+// Units are meters and seconds. The walls bound the actual corners of a
+// turned box, so its center may need to rise as it rolls onto an edge.
 export const FLOOR_Y = -0.24;
 export const SIZE = 0.11;
 export const REST_Y = FLOOR_Y + SIZE / 2;
-const lower = [-0.55, REST_Y, -0.90], upper = [0.55, 0.29, -0.09];
+const lower = [-0.605, FLOOR_Y, -0.955], upper = [0.605, 0.345, -0.035];
 const EPS = 1e-8;
 const GRAVITY = 9.81;
 const MAX_SPEED = 2.5;
+
+function radius(shape, axis) {
+  const [x, y, z] = shape.axes;
+  return shape.size / 2 * (Math.abs(dot(x, axis)) + Math.abs(dot(y, axis)) + Math.abs(dot(z, axis)));
+}
+
+// Swept separating-axis test. A contact requires the two projected intervals
+// to overlap at the same time on every face normal and every pair of edges.
+// With no travel axis this is a static overlap test for rotations.
+function contactDistance(body, other, axis, dir) {
+  const a = cubeShape(body), b = cubeShape(other);
+  const delta = other.center.map((v, i) => v - body.center[i]);
+  for (let i = 0; i < 3; i++) {
+    if (axis !== i && Math.abs(delta[i]) >= a.extent[i] + b.extent[i] - EPS) return Infinity;
+  }
+  let enter = 0, exit = Infinity;
+  function overlap(normal) {
+    const speed = axis === undefined ? 0 : dir * normal[axis];
+    const offset = dot(delta, normal), r = radius(a, normal) + radius(b, normal);
+    if (Math.abs(speed) < EPS) return Math.abs(offset) < r - EPS;
+    const start = (offset - r) / speed, end = (offset + r) / speed;
+    enter = Math.max(enter, Math.min(start, end));
+    exit = Math.min(exit, Math.max(start, end));
+    return exit > enter + EPS;
+  }
+  for (const normal of a.axes) if (!overlap(normal)) return Infinity;
+  for (const normal of b.axes) if (!overlap(normal)) return Infinity;
+  for (const u of a.axes) for (const v of b.axes) {
+    const n = cross(u, v), len = Math.hypot(...n);
+    if (len > EPS && !overlap(n.map(x => x / len))) return Infinity;
+  }
+  return enter;
+}
+
+export function orient(cubes, cube, quat) {
+  const next = { ...cube, quat };
+  const { extent } = cubeShape(next);
+  const grounded = cube.center[1] <= FLOOR_Y + cubeShape(cube).extent[1] + EPS;
+  next.center = cube.center.map((v, i) => i === 1 && grounded ? FLOOR_Y + extent[1]
+    : clamp(v, lower[i] + extent[i], upper[i] - extent[i]));
+  if (cubes.some(other => other !== cube && contactDistance(next, other) === 0)) return false;
+  cube.quat = quat;
+  cube.center = next.center;
+  return true;
+}
 
 // Sweep one axis up to the nearest face. This also handles a pointer moving
 // across the whole preview in a single event without crossing a stack.
 function moveAxis(cubes, body, axis, distance, drive = null) {
   if (!distance) return;
   const p = body.center, dir = Math.sign(distance);
-  const a = (axis + 1) % 3, b = (axis + 2) % 3;
-  let gap = dir > 0 ? upper[axis] - p[axis] : p[axis] - lower[axis];
+  const extent = cubeShape(body).extent[axis];
+  const wall = dir > 0 ? upper[axis] - extent : lower[axis] + extent;
+  let gap = dir * (wall - p[axis]);
   let hit = null;
   for (const other of cubes) {
     if (other === body) continue;
-    const q = other.center;
-    if (Math.abs(q[a] - p[a]) >= SIZE - EPS || Math.abs(q[b] - p[b]) >= SIZE - EPS) continue;
-    const d = dir * (q[axis] - p[axis]) - SIZE;
-    if (d < -EPS || d >= gap) continue;
-    gap = Math.max(0, d);
+    const d = contactDistance(body, other, axis, dir);
+    if (d >= gap) continue;
+    gap = d;
     hit = other;
   }
   if (Math.abs(distance) < gap) {
     p[axis] += distance;
     return;
   }
-  p[axis] = hit ? hit.center[axis] - dir * SIZE : dir > 0 ? upper[axis] : lower[axis];
+  p[axis] = hit ? p[axis] + dir * gap : wall;
 
   const dynamic = hit && !hit.heldBy;
   // A moving hand can push a free box, but pressing down on the table
@@ -43,6 +90,7 @@ function moveAxis(cubes, body, axis, distance, drive = null) {
   }
 
   const v = body.velocity;
+  body.spin.fill(0);
   const speed = dir * (v[axis] - (dynamic ? hit.velocity[axis] : 0));
   if (speed <= 0) return;
   // A gentle impact settles instead of creating an endless train of bounces.
@@ -71,6 +119,18 @@ export function moveHeld(cubes, cube, target, elapsed) {
   }
 }
 
+// Let a tilted cube settle onto its nearest face on the table. Rotate about
+// a horizontal axis only, so a deliberate turn around Y survives the landing.
+function settleOnFloor(cubes, cube, dt) {
+  const { axes, extent } = cubeShape(cube);
+  if (cube.center[1] > FLOOR_Y + extent[1] + EPS || cube.velocity[1] !== 0) return false;
+  const up = axes.reduce((a, b) => Math.abs(a[1]) >= Math.abs(b[1]) ? a : b);
+  const tilt = Math.hypot(up[0], up[2]);
+  if (tilt < EPS) return false;
+  const k = Math.sign(up[1]) * Math.min(Math.asin(tilt), 5 * dt) / tilt;
+  return orient(cubes, cube, multiply(turn([-k * up[2], 0, k * up[0]]), cube.quat));
+}
+
 export function simulate(cubes, dt) {
   // Resolve lower supports first, independently of spawn order. Do not
   // reorder the actual scene: the renderer and hit tester keep stable IDs.
@@ -79,12 +139,18 @@ export function simulate(cubes, dt) {
   // apex or on hitting the ceiling. Gravity must still run on the next tick.
   const rising = free.some(c => c.velocity[1] > 0);
   for (const c of free) {
+    if (c.spin.some(v => v !== 0)) {
+      const q = multiply(turn(c.spin.map(v => v * dt)), c.quat);
+      if (!orient(cubes, c, q)) c.spin.fill(0);
+    }
     moveAxis(cubes, c, 0, c.velocity[0] * dt);
     moveAxis(cubes, c, 2, c.velocity[2] * dt);
   }
+  let settling = false;
   for (const c of free) {
     c.velocity[1] -= GRAVITY * dt;
     moveAxis(cubes, c, 1, c.velocity[1] * dt);
+    if (settleOnFloor(cubes, c, dt)) settling = true;
   }
-  return rising || free.some(c => c.velocity.some(v => Math.abs(v) > EPS));
+  return rising || settling || free.some(c => c.velocity.some(v => Math.abs(v) > EPS));
 }

@@ -9,7 +9,7 @@ import { initReplay } from './replay.mjs';
 import { CenterCapture } from '../shared/calibration.mjs';
 import { calibratedCenter, defaultCenter, trackingSpace, validPalmSpan } from '../shared/cameraPose.mjs';
 import { HAND_CONNECTIONS, LENS_PRESETS, clamp } from '../shared/handMath.mjs';
-import { createTrackers, trackHands, markMissing } from '../shared/trackingFrame.mjs';
+import { createTrackers, trackHands, markMissing, holdingOffscreen } from '../shared/trackingFrame.mjs';
 
 const STORAGE_KEY = 'vrHandTrackingSettings.v1';
 
@@ -568,10 +568,34 @@ function syncCenterUi() {
 function updateReadouts() {
   for (const [side, el] of [['Left', els.leftReadout], ['Right', els.rightReadout]]) {
     const visible = currentSeenLabels.has(side);
+    const held = holdingOffscreen(trackers[side]);
     el.classList.toggle('is-visible', visible);
-    write(el, side === 'Left' ? 'leftHand' : 'rightHand');
-    el.title = t(visible ? 'handTracked' : 'handNotTracked');
+    el.classList.toggle('is-held', held);
+    write(el, held ? (side === 'Left' ? 'leftHeld' : 'rightHeld') : (side === 'Left' ? 'leftHand' : 'rightHand'));
+    el.title = t(held ? 'handHeld' : visible ? 'handTracked' : 'handNotTracked');
   }
+}
+
+function sendIdleHandFrame(hand, stick, curls) {
+  const { attachToHmd, followHmd } = referenceFrame();
+  window.vrApi.sendHandFrame({
+    devIdx: hand.deviceIdx, enableCode: hand.vmtEnableCode,
+    pos: hand.lastPos, quat: hand.lastQuat, attachToHmd, followHmd, curls,
+    triggerVal: 0, triggerClick: false, gripVal: 0, btnA: false, btnB: false, btnSys: false,
+    joySource: stick.source, joyX: stick.x, joyY: stick.y, joyTouch: stick.active, joyClick: stick.click,
+  });
+}
+
+function releaseOffscreenGrips() {
+  const sticks = getEffectiveLocoState();
+  for (const hand of Object.values(trackers)) {
+    if (!holdingOffscreen(hand)) continue;
+    hand.resetInputs();
+    // Clear the analog grip and skeleton now, without interrupting a real stick.
+    sendIdleHandFrame(hand, hand.label === 'Left' ? sticks.left : sticks.right, hand.lastCurls);
+    playground.releaseHand(hand.label);
+  }
+  updateReadouts();
 }
 
 function setCapture(next, message = '') {
@@ -600,17 +624,20 @@ function advanceCapture(time) {
   els.centerProgress.value = state.progress;
 }
 
-function resetAllTrackedPose() {
-  playground.release();
+function resetAllTrackedPose(keepGrips = false) {
+  if (!keepGrips) playground.release();
   currentSeenLabels.clear();
   if (capture || centerMessage) setCapture(null);
-  updateReadouts();
   for (const hand of Object.values(trackers)) {
-    hand.samples.length = 0;
     hand.resetPose();
-    hand.resetInputs();
-    hand.curlFilter.reset();
+    if (keepGrips && hand.gripClicked) markMissing(hand);
+    else {
+      hand.samples.length = 0;
+      hand.resetInputs();
+      hand.curlFilter.reset();
+    }
   }
+  updateReadouts();
 }
 
 // Never replay a held pose (including a keyboard joystick keepalive) in a new frame.
@@ -808,7 +835,7 @@ function redrawScene(loco = getEffectiveLocoState()) {
     canvas.width = 1280;
     canvas.height = 720;
   }
-  drawPoseView(previewCtx, [...currentSeenLabels].map(label => trackers[label]),
+  drawPoseView(previewCtx, Object.values(trackers).filter(h => currentSeenLabels.has(h.label) || holdingOffscreen(h)),
     settings.controlMode, referenceFrame().attachToHmd, currentColors, t, playground.view, playground.cubes, settings.handStyle);
   playground.painted();
   if (isRunning) drawStickHud(previewCtx, loco, canvas.height);
@@ -1171,7 +1198,7 @@ async function detectFrame(id) {
   if (!Array.isArray(result?.landmarks)) throw new Error('noResult');
   if (done - started > 500) return;
   if (done - lastResultMs >= 1500) clearHands();
-  else if (done - lastResultMs >= 350) resetAllTrackedPose();
+  else if (done - lastResultMs >= 350) resetAllTrackedPose(true);
   lastResultMs = done;
   window.vrApi.trackingHeartbeat();
   const dtMs = Math.max(1, nowMs - lastFramePerfMs);
@@ -1195,10 +1222,19 @@ async function detectFrame(id) {
   }
 
   const hands = trackHands(result, trackers, settings, nowSec, aspectHOverW, attachToHmd);
-  const seenLabels = new Set();
-  for (const { hand, imgPts, gestures, loco } of hands) {
+  const seenLabels = new Set(hands.map(({ hand }) => hand.label));
+  // A frozen grip participates in VR and cube physics, but never in the
+  // camera overlay, landmark association or either calibration routine.
+  for (const hand of Object.values(trackers)) {
+    if (!hand.activeInVr || seenLabels.has(hand.label)) continue;
+    if (!hand.missing) markMissing(hand);
+    if (holdingOffscreen(hand)) {
+      hands.push({ hand, heldPose: true, smoothPos: hand.lastPalmPos,
+        gestures: { gripVal: hand.lastGripVal, triggerVal: 0 }, loco: { active: false } });
+    }
+  }
+  for (const { hand, imgPts, gestures, loco, heldPose } of hands) {
     const { label, lastPos: posePos, lastQuat: smoothQuat, lastCurls: curls } = hand;
-    seenLabels.add(label);
     hand.activeInVr = true;
 
     const sideEff = label === 'Left' ? effLoco.left : effLoco.right;
@@ -1229,7 +1265,7 @@ async function detectFrame(id) {
       joyClick: outJoyClick,
     });
 
-    if (showPreview && !poseView) drawHandOverlay(previewCtx, imgPts, hand, curls, gestures.palmConfident, pW, pH);
+    if (showPreview && !poseView && !heldPose) drawHandOverlay(previewCtx, imgPts, hand, curls, gestures.palmConfident, pW, pH);
   }
 
   const visibilityChanged = seenLabels.size !== currentSeenLabels.size ||
@@ -1238,25 +1274,16 @@ async function detectFrame(id) {
   if (seenLabels.size && centerMessage === 'noHands') setCapture(null);
   if (visibilityChanged) updateReadouts();
 
-  // Руки, вышедшие из кадра
+  // Park idle hands as before. A confirmed grip was already sent above.
   for (const [label, hand] of Object.entries(trackers)) {
-    if (seenLabels.has(label)) continue;
+    if (seenLabels.has(label) || holdingOffscreen(hand)) continue;
     const sideEff = label === 'Left' ? effLoco.left : effLoco.right;
     const pad = sideEff.source === 'PAD';
     const missingSec = nowSec - hand.lastSeenTime;
-    if (hand.activeInVr && !hand.missing) {
-      markMissing(hand);
-    }
     // A long gap can skip the short hold entirely. Release hand buttons even if a stick is held.
     if (hand.activeInVr && (missingSec < 0.35 || (sideEff.active && nowSec >= hand.nextReset))) {
       if (missingSec >= 0.35) hand.nextReset = nowSec + 0.20;
-      window.vrApi.sendHandFrame({
-        devIdx: hand.deviceIdx, enableCode: hand.vmtEnableCode,
-        pos: hand.lastPos, quat: hand.lastQuat, attachToHmd, followHmd,
-        curls: missingSec < 0.35 ? hand.lastCurls : [0, 0, 0, 0, 0],
-        triggerVal: 0, triggerClick: false, gripVal: 0, btnA: false, btnB: false, btnSys: false,
-        joySource: sideEff.source, joyX: sideEff.x, joyY: sideEff.y, joyTouch: sideEff.active, joyClick: sideEff.click,
-      });
+      sendIdleHandFrame(hand, sideEff, missingSec < 0.35 ? hand.lastCurls : [0, 0, 0, 0, 0]);
     } else if (hand.activeInVr && missingSec >= 1.5 && !sideEff.active) {
       hand.resetPose();
       hand.activeInVr = false;
@@ -1465,6 +1492,7 @@ function bindEvents() {
     function setRoll(deg, commit) {
       settings[key] = deg;
       trackers[side].quatFilter.reset();
+      trackers[side].aimState = null;
       syncUiFromSettings();
       saveSettings(settings, commit);
     }
@@ -1553,7 +1581,10 @@ function bindEvents() {
   for (const [control, key] of [[els.chkFlipPalm, 'flipPalm'], [els.chkInvertWrist, 'invertWrist']]) {
     control.addEventListener('change', () => {
       settings[key] = control.checked;
-      for (const h of Object.values(trackers)) h.quatFilter.reset();
+      for (const h of Object.values(trackers)) {
+        h.quatFilter.reset();
+        h.aimState = null;
+      }
       saveSettings();
     });
   }
@@ -1577,12 +1608,9 @@ function bindEvents() {
       settings.gesturesEnabled = els.chkGesturesEnabled.checked;
       syncScene();
       if (!settings.gesturesEnabled) {
+        releaseOffscreenGrips();
         for (const h of Object.values(trackers)) {
-          h.triggerClicked = false;
-          h.gripClicked = false;
-          h.btnAPressed = false;
-          h.btnBPressed = false;
-          h.btnSysPressed = false;
+          h.resetInputs();
         }
       }
       saveSettings(settings, true);
@@ -1618,6 +1646,7 @@ function bindEvents() {
   });
 
   els.btnApplyOsc.addEventListener('click', async () => {
+    releaseOffscreenGrips();
     settings.oscIp = els.oscIp.value.trim() || '127.0.0.1';
     settings.oscPort = sanitizeSettings({ oscPort: els.oscPort.value }).oscPort;
     els.oscPort.value = settings.oscPort;
@@ -1691,8 +1720,9 @@ function bindEvents() {
 
   window.addEventListener('keydown', (ev) => {
     if (els.replayDialog.open || colorEditor?.editing || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (ev.key === 'Escape' && capture) {
-      setCapture(null);
+    if (ev.key === 'Escape') {
+      if (capture) setCapture(null);
+      else releaseOffscreenGrips();
       return;
     }
     const tag = (document.activeElement && document.activeElement.tagName) || '';
@@ -1740,7 +1770,10 @@ function bindEvents() {
       syncUiFromSettings();
     } else if (lower === 'f' || ev.code === 'KeyF') {
       settings.flipPalm = !settings.flipPalm;
-      for (const h of Object.values(trackers)) h.quatFilter.reset();
+      for (const h of Object.values(trackers)) {
+        h.quatFilter.reset();
+        h.aimState = null;
+      }
       saveSettings(settings, true);
       syncUiFromSettings();
     } else if (lower === 'm' || ev.code === 'KeyM') {

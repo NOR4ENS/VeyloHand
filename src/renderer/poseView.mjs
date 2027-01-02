@@ -5,6 +5,7 @@ import {
 import { createCamera } from './poseCamera.mjs';
 import { drawHandModel } from './handModel.mjs';
 import { FLOOR_Y } from './cubeScene.mjs';
+import { cubeShape, dot as dot3, footprint } from './cubeRotation.mjs';
 
 const fingers = [
   // Knuckle offsets, spread and phalanx lengths in meters.
@@ -119,11 +120,13 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back
   for (const { cube, position, color } of items) {
     const [x, , z] = position;
     if (cube) {
-      const lift = Math.max(0, position[1] - cube.size / 2 - FLOOR_Y);
+      const { axes, extent } = cubeShape(cube);
+      const lift = Math.max(0, position[1] - extent[1] - FLOOR_Y);
+      const outline = footprint(axes);
       // A small, dark contact shadow spreads and fades as the cube rises.
       for (let j = 3; j >= 0; j--) {
         const s = cube.size / 2 + j * (0.002 + 0.022 * lift);
-        path([floor(x-s, z-s), floor(x+s, z-s), floor(x+s, z+s), floor(x-s, z+s)],
+        path(outline.map(([dx, dz]) => floor(x + dx*s, z + dz*s)),
           null, 0, 'rgba(1, 6, 14, ' + (0.24 / (1 + 5 * lift)) + ')');
       }
     } else {
@@ -135,22 +138,24 @@ export function drawPoseView(ctx, hands, mode, attached, colors, t, view = 'back
     }
   }
 
-  function drawCube({ center, size, color, near, heldBy }) {
+  function drawCube(cube) {
+    const { center, size, color, near, heldBy } = cube;
+    const { axes } = cubeShape(cube);
+    const eye = camera.eye.map((v, i) => v - center[i]);
     const radius = size / 2;
     const edge = heldBy ? '#ffffff' : near ? '#fff4be' : color;
-    // An axis-aligned box exposes at most one face on each axis.
-    for (const axis of [0, 2, 1]) {
-      const delta = camera.eye[axis] - center[axis];
+    // Cull in cube space and light in world space as the wrist turns.
+    for (const [axis, normal] of axes.entries()) {
+      const delta = dot3(eye, normal);
       if (Math.abs(delta) <= radius) continue;
+      const side = Math.sign(delta), u = axes[(axis + 1) % 3], v = axes[(axis + 2) % 3];
       const corners = [[-1,-1], [1,-1], [1,1], [-1,1]].map(([a,b]) => {
-        const p = [...center];
-        p[axis] += radius * Math.sign(delta);
-        p[(axis + 1) % 3] += radius * a;
-        p[(axis + 2) % 3] += radius * b;
-        return project(p);
+        return project(center.map((n, i) => n + radius * (side*normal[i] + a*u[i] + b*v[i])));
       });
       path(corners, null, 0, color + (heldBy ? 'a0' : 'dd'));
-      const shade = axis === 1 ? '#ffffff36' : axis === 0 ? '#07132f67' : '#1a204124';
+      const light = side * dot3(normal, [-0.36, 0.84, 0.38]) - 0.46;
+      const shade = light > 0 ? 'rgba(255,255,255,' + light * 0.54 + ')'
+        : 'rgba(7,19,47,' + -light * 0.42 + ')';
       path(corners, edge, heldBy || near ? 4 : 2, shade);
       // Inset edge helps distinguish the front face from the top in a shallow view.
       const middle = [0, 1].map(i => corners.reduce((sum, p) => sum + p[i], 0) / 4);

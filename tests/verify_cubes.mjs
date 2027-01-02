@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { CubeScene, FLOOR_Y, MAX_CUBES } from '../src/renderer/cubeScene.mjs';
+import { cubeShape, IDENTITY, multiply, relative, rotationVector, turn } from '../src/renderer/cubeRotation.mjs';
 import { createCamera, canvasPixel, views } from '../src/renderer/poseCamera.mjs';
 import { initPlayground } from '../src/renderer/playground.mjs';
 import { createTrackers, markMissing } from '../src/shared/trackingFrame.mjs';
-import { evaluateHandGestures } from '../src/shared/handMath.mjs';
+import { evaluateHandGestures, quatApply } from '../src/shared/handMath.mjs';
 
 const left = (center, closed = false) => ({ label: 'Left', center, closed });
 const right = (center, closed = false) => ({ label: 'Right', center, closed });
@@ -192,6 +193,78 @@ closeTo(middle.center, [sx, floor, sz]);
 closeTo(cap.center, [sx, floor + foot.size, sz]);
 console.log('TEST_CUBE_GRAVITY_THROWS_CONTACTS_AND_STACKS_OK');
 
+// Grip at a non-neutral wrist angle. Rotate the controller about each world
+// axis in sequence, including a sign change of the same unit quaternion.
+const twists = new CubeScene(), item = twists.spawn();
+const fist = (quat, center = item.center) => ({ ...left(center, true), quat });
+let wrist = turn([0.6, 0.25, -1]), expected = IDENTITY;
+twists.update([{ ...fist(wrist), heldPose: true }], 0);
+assert.equal(item.heldBy, null, 'A frozen hand cannot acquire a new cube');
+twists.update([fist(wrist)], 0.01);
+closeTo(item.quat, IDENTITY);
+for (const [i, axis] of [[0.36, 0, 0], [0, -0.81, 0], [0, 0, 0.44]].entries()) {
+  wrist = multiply(turn(axis), wrist);
+  expected = multiply(turn(axis), expected);
+  twists.update([fist(wrist)], 0.04 + i * 0.02);
+  closeTo(item.quat, expected);
+  closeTo(cubeShape(item).axes[i], quatApply(expected, [0,1,2].map(j => Number(i === j))));
+}
+twists.update([fist(wrist.map(v => -v), [0, 0.06, -0.42])], 0.10);
+closeTo(rotationVector(relative(item.quat, expected)), [0, 0, 0]);
+const ghost = { ...fist(IDENTITY, [0.4, -0.18, -0.35]), heldPose: true };
+twists.update([ghost], 0.11);
+twists.step(0.01);
+assert.equal(item.heldBy, 'Left');
+closeTo(item.center, [0, 0.06, -0.42]);
+closeTo(rotationVector(relative(item.quat, expected)), [0, 0, 0]);
+twists.update([fist(wrist, [0.25, 0.1, -0.7])], 0.12);
+twists.update([left(item.center)], 0.13);
+closeTo(item.velocity, [0, 0, 0]);
+closeTo(item.spin, [0, 0, 0]);
+twists.update([fist(wrist)], 0.14);
+twists.update([fist(IDENTITY, [0.15, 0.14, -0.62])], 0.18);
+twists.update([ghost], 0.19);
+twists.update([left(item.center)], 0.2);
+assert.equal(item.heldBy, null);
+closeTo(item.velocity, [0, 0, 0]);
+closeTo(item.spin, [0, 0, 0]);
+twists.update([fist(IDENTITY)], 1);
+twists.update([fist(turn([0.24, -0.5, 0.28]), [0.23, 0.15, -0.6])], 1.06);
+twists.update([left(item.center)], 1.08);
+const released = item.quat;
+twists.step(1/60);
+assert.ok(Math.hypot(...rotationVector(relative(item.quat, released))) > 0.02);
+settle(twists);
+closeTo(item.spin, [0, 0, 0]);
+assert.ok(Math.abs(item.center[1] - floor) < 1e-8, 'A tumbling cube settles on its face');
+
+const spinOnly = new CubeScene(), spinner = spinOnly.spawn();
+const steady = left(spinner.center, true);
+spinOnly.update([{ ...steady, quat: IDENTITY }], 0);
+spinOnly.update([{ ...steady, quat: turn([0, 0.4, 0]) }], 0.06);
+spinOnly.update([left(spinner.center)], 0.08);
+closeTo(spinner.velocity, [0, 0, 0]);
+closeTo(spinner.spin, [0, 5, 0]);
+spinOnly.step(1 / 60);
+closeTo(rotationVector(spinner.quat), [0, 0.4 + 5 / 60, 0]);
+settle(spinOnly);
+closeTo(spinner.spin, [0, 0, 0]);
+
+// A tilted cube has a larger footprint. The vertex and the floor meet, and
+// dragging through another cube stops at its actual surface.
+const rotating = new CubeScene(), diamond = rotating.spawn(), stopper = rotating.spawn();
+settle(rotating);
+rotating.beginDrag(diamond);
+rotating.rotateDrag([0, 0, Math.PI / 4]);
+const radius = diamond.size / 2;
+closeTo(diamond.center, [-0.16, FLOOR_Y + radius * Math.SQRT2, -0.42]);
+rotating.moveDrag([0.5, floor, -0.42]);
+closeTo(diamond.center, [0.16 - radius * (1 + Math.SQRT2), FLOOR_Y + radius * Math.SQRT2, -0.42]);
+rotating.endDrag();
+settle(rotating);
+assert.ok(stopper.center[0] > 0.16);
+console.log('TEST_CUBE_ROTATION_AND_OFFSCREEN_GRIP_OK');
+
 // Check the same 3D scene from the player's perspective and from across the table.
 const layout = new CubeScene();
 for (let i = 0; i < MAX_CUBES; i++) layout.spawn();
@@ -221,6 +294,12 @@ const low = { center: [0, 0, -0.49], size: 0.11 }, high = { center: [0, 0.2, -0.
 assert.equal(top.pick([640, 360], [low, high]), high, 'Nearest box wins along an axis-aligned ray');
 assert.equal(top.pick([640, 360], [high, low]), high);
 assert.equal(top.pick([10, 20], [low, high]), null);
+const diagonal = { ...low, quat: turn([0, Math.PI/4, 0]) };
+const tip = top.project([0.07, 0, -0.49]), emptyCorner = top.project([0.05, 0, -0.44]);
+assert.equal(top.pick(tip, [low]), null);
+assert.equal(top.pick(tip, [diagonal]), diagonal);
+assert.equal(top.pick(emptyCorner, [low]), low);
+assert.equal(top.pick(emptyCorner, [diagonal]), null);
 console.log('TEST_PREVIEW_CAMERA_AND_PICKING_OK');
 
 // Pointer coordinates in a letterboxed and scaled canvas, with the camera off.
@@ -258,7 +337,7 @@ closeTo(cube.center, boundary);
 canvas.pointermove(pointer(origin));
 closeTo(cube.center, initial);
 canvas.wheel({ ...pointer(origin), deltaY: 100, deltaMode: 0 });
-assert.ok(camera.depth(cube.center) < camera.depth(initial));
+assert.ok(camera.depth(cube.center) > camera.depth(initial), 'Wheel down brings a cube closer');
 const scrolled = [...cube.center];
 canvas.pointermove(pointer(origin));
 closeTo(cube.center, scrolled);
@@ -267,6 +346,25 @@ assert.equal(canvas.capture, null);
 assert.equal(cube.heldBy, null);
 canvas.pointermove(pointer(origin));
 assert.equal(canvas.style.cursor, 'move');
+canvas.wheel({ ...pointer(origin), deltaY: -1, deltaMode: 1 });
+closeTo(cube.center, initial);
+canvas.wheel({ ...pointer(origin), deltaY: 1, deltaMode: 1 });
+closeTo(cube.center, scrolled);
+canvas.pointerdown({ ...pointer(origin), button: 2 });
+let prev = cube.quat;
+const rotateMouse = (pixel, axis, amount, shiftKey = false) => {
+  canvas.pointermove({ ...pointer(pixel), shiftKey });
+  closeTo(rotationVector(relative(cube.quat, prev)), axis.map(n => n * amount));
+  prev = cube.quat;
+};
+const [ox, oy] = origin;
+rotateMouse([ox + 40, oy], camera.up, 0.48);
+rotateMouse([ox + 40, oy + 30], camera.right, 0.36);
+rotateMouse([ox + 60, oy + 30], camera.toward, -0.24, true);
+canvas.pointerup(pointer(origin));
+closeTo(cube.center, scrolled);
+closeTo(cube.velocity, [0, 0, 0]);
+assert.equal(playground.view, 'back');
 playground.sync(false, false);
 assert.equal(canvas.style.cursor, '');
 playground.sync(true, true);
@@ -290,6 +388,9 @@ for (const attached of [false, true]) {
   assert.equal(cube.heldBy, null);
   grip(1);
   assert.equal(cube.heldBy, 'Left');
+  playground.update([{ hand, heldPose: true, smoothPos: [0, 0, 0] }], attached);
+  assert.equal(cube.heldBy, 'Left');
+  closeTo(cube.center, [x, y, z]);
   markMissing(hand);
   playground.update([], attached);
   assert.equal(cube.heldBy, null);
@@ -346,6 +447,18 @@ assert.equal(pending, null);
 assert.equal(offlineCube.center[1], floor);
 assert.ok(paints > 2 && paints <= 24, 'No unbounded repaints');
 const [px, py] = mirror.project(offlineCube.center);
+// With a reflected camera, a drag to the right must still move the front
+// face to the right, and Shift + right-drag must still roll clockwise.
+canvas.pointerdown({ ...pointer([px, py]), button: 2 });
+canvas.pointermove(pointer([px + 20, py]));
+closeTo(rotationVector(offlineCube.quat), mirror.up.map(n => -0.24 * n));
+const mirroredTurn = offlineCube.quat;
+canvas.pointermove({ ...pointer([px + 40, py]), shiftKey: true });
+closeTo(rotationVector(relative(offlineCube.quat, mirroredTurn)), mirror.toward.map(n => 0.24 * n));
+canvas.pointerup(pointer([px + 40, py]));
+advance(30);
+assert.equal(pending, null);
+closeTo(mirror.project(offlineCube.center), [px, py]);
 canvas.pointerdown(pointer([px, py]));
 advance(2);
 canvas.pointermove(pointer([px + 85, py - 120]));
